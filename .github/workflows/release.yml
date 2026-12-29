@@ -73,6 +73,14 @@ jobs:
           cp "${FULL_DIR}"/app-full-*-release.apk "${OUT_DIR}/"
           cp "${LITE_DIR}"/app-lite-*-release.apk "${OUT_DIR}/"
           ls -lh "${OUT_DIR}"/*.apk
+
+          BUILD_TOOLS="$(ls -d "${ANDROID_HOME}"/build-tools/* | sort -V | tail -n 1)"
+          for apk in "${OUT_DIR}"/*.apk; do
+            echo "Verifying ${apk}..."
+            "${BUILD_TOOLS}/zipalign" -c -P 16 4 "${apk}"
+            "${BUILD_TOOLS}/apksigner" verify --verbose --print-certs "${apk}" | grep -E "Verifies|Verified using v[123]|Signer #1 certificate DN|Signer #1 certificate SHA-256 digest"
+          done
+
           (
             cd "${OUT_DIR}"
             sha256sum *.apk > SHA256SUMS.txt
@@ -80,26 +88,26 @@ jobs:
           CHECKSUMS="$(cat "${OUT_DIR}/SHA256SUMS.txt")"
 
           if [ -n "${KEYSTORE_PATH:-}" ]; then
-            SIGN_NOTE="Release-keystore signed, R8 minified & resource-shrunk CI builds."
+            SIGN_NOTE="Signed with the **persistent PaperSnap Studio release key** (\`CN=PaperSnap Studio, O=Raman Mehta\`, APK Signature Schemes **v2 + v3** enabled for Android 7–16, R8 minified & 16KB page-aligned). If you previously installed \`v1.0.0\` or \`v1.1.0\` (random CI debug keys), **uninstall the old version ONCE** (back up your docs first), then install \`${TAG}\`. All future releases will update cleanly in-place!"
           else
-            SIGN_NOTE="Debug-key signed (fallback; no release keystore secret configured), R8 minified & resource-shrunk CI builds. You may need to allow 'Install unknown apps'."
+            SIGN_NOTE="Debug-key signed (fallback; no release keystore secret configured), APK Signature Schemes v2 + v3 enabled, R8 minified & resource-shrunk CI builds."
           fi
 
           cat > /tmp/release_notes.md <<EOF
           Release **PaperSnap Studio ${TAG}** (\`com.papersnap.studio\`, \`minSdk 24\`, \`targetSdk 35\`) — offline-first Android document scanner and PDF studio built with Kotlin, Jetpack Compose, Material 3, CameraX, bundled ML Kit OCR/QR, and PDFBox Android.
 
-          ## Downloads (R8 Minified Release APKs)
+          ## Downloads (R8 Minified, v2+v3 Signed Release APKs)
 
           | Variant | File | Recommended For |
           | --- | --- | --- |
           | **Lite (EN + HI OCR)** | \`app-lite-arm64-v8a-release.apk\` | Modern 64-bit phones (smallest APK, EN + Hindi offline OCR) |
-          | **Lite (EN + HI OCR)** | \`app-lite-armeabi-v7a-release.apk\` | Older 32-bit Android phones |
-          | **Lite (EN + HI OCR)** | \`app-lite-universal-release.apk\` | Universal fallback (EN + Hindi) |
+          | **Lite (EN + HI OCR)** | \`app-lite-universal-release.apk\` | **Unsure? Pick this!** Works on both 64-bit & 32-bit Android phones |
+          | **Lite (EN + HI OCR)** | \`app-lite-armeabi-v7a-release.apk\` | Older 32-bit Android phones only |
           | **Full (All 5 OCR Scripts)** | \`app-full-arm64-v8a-release.apk\` | Modern 64-bit phones (EN, Hindi, Chinese, Japanese, Korean) |
-          | **Full (All 5 OCR Scripts)** | \`app-full-armeabi-v7a-release.apk\` | Older 32-bit Android phones |
           | **Full (All 5 OCR Scripts)** | \`app-full-universal-release.apk\` | Universal fallback (all 5 scripts) |
+          | **Full (All 5 OCR Scripts)** | \`app-full-armeabi-v7a-release.apk\` | Older 32-bit Android phones only |
 
-          > **Note:** ${SIGN_NOTE} Built from commit \`${GITHUB_SHA::7}\`.
+          > **Important Install Note:** ${SIGN_NOTE} Built from commit \`${GITHUB_SHA::7}\`.
 
           ### SHA-256 Checksums
           \`\`\`text
@@ -108,8 +116,9 @@ jobs:
 
           ## Highlights in ${TAG}
 
-          - **Efficiency Pack:** \`ACTION_VIEW\` ("Open with PaperSnap Studio") for PDFs & images, one-tap **Scan Profiles** (\`General\`, \`Govt Portal 200KB\`, \`Expense Bill\`, \`ID Card\`, \`Whiteboard\`), **Smart Filename Templates** with OCR invoice/ref & date extraction, **Hold-to-Compare** original eye button, **Privacy Auto-Detect & 1-Tap Blur Mask** (Aadhaar/PAN/Card/Phone/Email), **Select/Copy OCR** panel, **OCR Search Match Snippets**, **Bulk Tag & Bulk OCR** in multi-select, **Quick Scan Target Folder**, **Storage Analyzer & Cleanup**, and **Automatic Encrypted Backups** (Daily/Weekly/Monthly via Android Keystore-wrapped password) with **custom timestamped backup filenames** (\`{timestamp}\`, \`{date}\`, \`{time}\`, \`{compact_ts}\`, \`{readable}\`).
-          - **Performance & Size Optimizations:** R8 minification & resource shrinking with tightened ProGuard rules (shrunk \`arm64-v8a\` from ~49 MiB debug to ~27–29 MiB release), \`lite\` (EN+HI) vs \`full\` (5-script) OCR flavors, streaming \`PSB2\` chunked AES-256-GCM backup/restore (backward-compatible with legacy \`PSB1\`), streaming disk-backed PDF writer (\`PdfGenerator.generateToStream\` + chunked RC4), \`RGB_565\` opaque thumbnails, byte-sized \`signatureBitmapCache\`, removed \`android:largeHeap\`, parallel \`OcrLanguage.AUTO\` (EN+HI concurrently), and reusable \`QuadDetectionWorkspace\` buffers for smoother live CameraX edge detection.
+          - **Install Reliability Fix:** Switched from ephemeral per-run CI debug keys (which caused *"App not installed / package conflict"* when upgrading from \`v1.0.0\` → \`v1.1.0\`) to a **persistent release keystore** with **v2 + v3 APK Signature Schemes**, verified via \`apksigner\` and \`zipalign -c -P 16 4\` in CI.
+          - **Auto-Backup & Timestamped Naming:** Scheduled automatic AES-256-GCM (\`PSB2\`) encrypted backups (\`Daily\` / \`Weekly\` / \`Monthly\`) via Android Keystore-wrapped password with customizable timestamped filenames (\`{timestamp}\`, \`{date}\`, \`{time}\`, \`{compact_ts}\`, \`{readable}\`).
+          - **Efficiency Pack & Optimizations:** \`ACTION_VIEW\` ("Open with PaperSnap Studio"), Scan Profiles, Smart Naming Templates, Hold-to-Compare original, Privacy Auto-Detect & 1-Tap Blur Mask, Select/Copy OCR, Search match snippets, Bulk Tag & Bulk OCR, Storage Analyzer, streaming PDF/backup I/O, \`RGB_565\` thumbnails, parallel \`OcrLanguage.AUTO\`, and reusable \`QuadDetectionWorkspace\` buffers.
           - **Build Verification:** \`testFullDebugUnitTest\` + \`testLiteDebugUnitTest\` (**69 / 69** tests each) + \`assembleLiteRelease\` + \`assembleFullRelease\` passed with Node 24 actions.
 
           ---

@@ -60,4 +60,4 @@ R8 minified ABI-split APKs:
 
 Made by **Raman Mehta** · `mehta.raman1991@gmail.com`
 
-Package name: `com.papersnap.studio` (`minSdk = 24`, `targetSdk = 35`, `versionName = 1.1.0`, `versionCode = 2`)
+Package name: `com.papersnap.studio` (`minSdk = 24`, `targetSdk = 35`, `versionName = 1.1.1`, `versionCode = 3`)
