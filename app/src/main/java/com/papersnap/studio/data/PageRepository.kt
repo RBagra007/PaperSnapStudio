@@ -1274,6 +1274,15 @@ class PageRepository(private val context: Context) {
         file
     }
 
+    suspend fun createEncryptedBackupToCacheFile(password: String, fileName: String): File = withContext(Dispatchers.IO) {
+        val outDir = File(exportsDir, "backups").apply { mkdirs() }
+        val file = File(outDir, fileName)
+        file.outputStream().buffered().use { out ->
+            createEncryptedBackupToStream(password, out)
+        }
+        file
+    }
+
     /** Creates a streaming AES-256-GCM (`PSB2`) password-encrypted backup archive of the entire local library. */
     suspend fun createEncryptedBackupToStream(password: String, outputStream: OutputStream) = withContext(Dispatchers.IO) {
         val tempZip = File(exportsDir, "backup_stage_${UUID.randomUUID()}.zip")

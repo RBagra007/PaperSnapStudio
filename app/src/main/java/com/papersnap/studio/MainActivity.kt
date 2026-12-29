@@ -383,12 +383,15 @@ class MainActivity : ComponentActivity() {
                         onImportProject = ::launchProjectImport,
                         onSaveProject = ::launchProjectSave,
                         onLaunchEncryptedBackup = { pw ->
+                            val fileName = com.papersnap.studio.core.BackupFileNaming.formatBackupFileName(
+                                viewModel.uiState.value.appSettings.backupFileNameTemplate
+                            )
                             val hasDefaultFolder = resolveWritableDefaultFolder() != null
                             if (hasDefaultFolder) {
-                                viewModel.createEncryptedBackupForDefaultFolder(pw, "papersnap-backup.papersnap.backup")
+                                viewModel.createEncryptedBackupForDefaultFolder(pw, fileName)
                             } else {
                                 pendingBackupPassword = pw
-                                saveBackupLauncher.launch("papersnap-backup.papersnap.backup")
+                                saveBackupLauncher.launch(fileName)
                             }
                         },
                         onLaunchRestoreBackup = { pw ->
@@ -1783,12 +1786,15 @@ private fun PaperSnapApp(
                 settings = state.appSettings,
                 folders = state.folders,
                 storageBreakdown = state.storageBreakdown,
+                hasAutoBackupPassword = state.hasAutoBackupPassword,
                 signaturesCount = sigItems.size,
                 stampsCount = stampItems.size,
                 defaultSignatureName = defSigName,
                 defaultStampName = defStampName,
                 onSettingsChange = { updated ->
-                    if (updated.backupReminderDays > 0 && state.appSettings.backupReminderDays == 0) {
+                    if ((updated.backupReminderDays > 0 && state.appSettings.backupReminderDays == 0) ||
+                        (updated.autoBackupEnabled && !state.appSettings.autoBackupEnabled)
+                    ) {
                         onEnsureNotificationPermission()
                     }
                     viewModel.updateAppSettings(updated)
@@ -1798,6 +1804,12 @@ private fun PaperSnapApp(
                 onCleanTempFiles = viewModel::cleanupTempFiles,
                 onCleanOriginalBackups = viewModel::cleanupOriginalBackups,
                 onEmptyTrash = viewModel::requestEmptyTrash,
+                onSaveAutoBackupPassword = { pw ->
+                    onEnsureNotificationPermission()
+                    viewModel.saveAutoBackupPassword(pw, enableAutoBackup = true)
+                },
+                onClearAutoBackupPassword = viewModel::clearAutoBackupPassword,
+                onRunAutoBackupNow = { viewModel.runAutoBackupIfDue(force = true) },
                 onManageSignaturesAndStamps = viewModel::openSignatureManager,
                 onPickDefaultSaveFolder = onPickDefaultSaveFolder,
                 onRequestEncryptedBackup = { showBackupPasswordPrompt = true },

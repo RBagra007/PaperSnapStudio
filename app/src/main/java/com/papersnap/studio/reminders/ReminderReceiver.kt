@@ -12,13 +12,19 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.papersnap.studio.MainActivity
 import com.papersnap.studio.R
+import com.papersnap.studio.core.BackupFileNaming
 import com.papersnap.studio.core.DocumentLibraryCodec
+import com.papersnap.studio.data.AutoBackupKeystore
+import com.papersnap.studio.data.PageRepository
+import com.papersnap.studio.data.SafFolderWriter
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.math.abs
 
 /**
  * Receives offline expiry/backup alarms and BOOT_COMPLETED broadcasts to show local
- * notifications and re-schedule persisted reminders after device restarts.
+ * notifications, execute scheduled timestamped encrypted auto-backups, and re-schedule
+ * persisted reminders after device restarts.
  */
 class ReminderReceiver : BroadcastReceiver() {
 
@@ -43,14 +49,14 @@ class ReminderReceiver : BroadcastReceiver() {
             }
 
             ReminderScheduler.ACTION_BACKUP_REMINDER -> {
-                showNotification(
-                    context = context,
-                    channelId = ReminderScheduler.CHANNEL_BACKUP,
-                    notificationId = 90_002,
-                    title = "PaperSnap Backup Reminder",
-                    body = "Save a fresh encrypted local backup of your scanned documents.",
-                    openDocId = null
-                )
+                val pending = goAsync()
+                Thread {
+                    try {
+                        handleBackupAlarm(context)
+                    } finally {
+                        pending.finish()
+                    }
+                }.start()
             }
 
             Intent.ACTION_BOOT_COMPLETED -> {
@@ -78,6 +84,71 @@ class ReminderReceiver : BroadcastReceiver() {
                 }.start()
             }
         }
+    }
+
+    private fun handleBackupAlarm(context: Context) {
+        val settingsFile = File(context.filesDir, "settings.json")
+        val settings = if (settingsFile.exists()) {
+            DocumentLibraryCodec.decodeSettings(settingsFile.readText(Charsets.UTF_8))
+        } else {
+            null
+        }
+        val folderUri = settings?.defaultSaveFolderUri
+        val pw = if (settings?.autoBackupEnabled == true) AutoBackupKeystore.loadPassword(context) else null
+
+        if (settings != null && settings.autoBackupEnabled && !folderUri.isNullOrBlank() && pw != null) {
+            val now = System.currentTimeMillis()
+            val fileName = BackupFileNaming.formatBackupFileName(settings.backupFileNameTemplate, now)
+            val repo = PageRepository(context.applicationContext)
+            val result = SafFolderWriter.writeStreamToTree(
+                context = context,
+                treeUriString = folderUri,
+                fileName = fileName,
+                mimeType = "application/octet-stream"
+            ) { out ->
+                runBlocking {
+                    repo.createEncryptedBackupToStream(pw, out)
+                }
+            }
+            if (result.isSuccess) {
+                val updated = settings.copy(lastBackupMillis = now)
+                runCatching {
+                    settingsFile.writeText(DocumentLibraryCodec.encodeSettings(updated), Charsets.UTF_8)
+                }
+                ReminderScheduler.scheduleBackupReminder(context, updated)
+                showNotification(
+                    context = context,
+                    channelId = ReminderScheduler.CHANNEL_BACKUP,
+                    notificationId = 90_002,
+                    title = "Auto-Backup Saved",
+                    body = "Saved $fileName to ${settings.defaultSaveFolderLabel ?: "your default folder"}.",
+                    openDocId = null
+                )
+            } else {
+                ReminderScheduler.scheduleBackupReminder(context, settings)
+                showNotification(
+                    context = context,
+                    channelId = ReminderScheduler.CHANNEL_BACKUP,
+                    notificationId = 90_002,
+                    title = "Auto-Backup Needs Attention",
+                    body = "Could not write to ${settings.defaultSaveFolderLabel ?: "default folder"}. Open PaperSnap to check folder access.",
+                    openDocId = null
+                )
+            }
+            return
+        }
+
+        if (settings != null) {
+            ReminderScheduler.scheduleBackupReminder(context, settings)
+        }
+        showNotification(
+            context = context,
+            channelId = ReminderScheduler.CHANNEL_BACKUP,
+            notificationId = 90_002,
+            title = "PaperSnap Backup Reminder",
+            body = "Save a fresh encrypted local backup of your scanned documents.",
+            openDocId = null
+        )
     }
 
     private fun showNotification(

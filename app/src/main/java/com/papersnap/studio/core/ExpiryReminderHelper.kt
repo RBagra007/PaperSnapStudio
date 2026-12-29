@@ -92,15 +92,19 @@ object ExpiryReminderHelper {
         }
     }
 
+    fun effectiveBackupIntervalDays(settings: AppSettings): Int =
+        if (settings.autoBackupEnabled) settings.autoBackupDays.coerceAtLeast(1) else settings.backupReminderDays
+
     fun isBackupOverdue(
         settings: AppSettings,
         nowMillis: Long = System.currentTimeMillis()
     ): Boolean {
-        if (settings.backupReminderDays <= 0) return false
+        val intervalDays = effectiveBackupIntervalDays(settings)
+        if (intervalDays <= 0) return false
         val last = settings.lastBackupMillis
         if (last <= 0L) return true
         val elapsedMs = (nowMillis - last).coerceAtLeast(0L)
-        return elapsedMs >= settings.backupReminderDays.toLong() * 86_400_000L
+        return elapsedMs >= intervalDays.toLong() * 86_400_000L
     }
 
     fun nextBackupReminderMillis(

@@ -194,4 +194,54 @@ class OptimizationAndEfficiencyTest {
         }
         assertArrayEquals(oneShot, out)
     }
+
+    @Test
+    fun backupFileNaming_formatsPresetsCustomAndSanitizes() {
+        val utc = java.util.TimeZone.getTimeZone("UTC")
+        // 2026-12-29T10:15:30Z
+        val fixedMillis = 1798539330000L
+        assertEquals(
+            "papersnap_backup_2026-12-29_10-15-30.papersnap.backup",
+            BackupFileNaming.formatBackupFileName(BackupFileNaming.DEFAULT_TEMPLATE, fixedMillis, utc)
+        )
+        assertEquals(
+            "PaperSnap_2026-12-29_101530.papersnap.backup",
+            BackupFileNaming.formatBackupFileName(BackupFileNaming.DATE_TIME_TEMPLATE, fixedMillis, utc)
+        )
+        assertEquals(
+            "backup_20261229_101530.papersnap.backup",
+            BackupFileNaming.formatBackupFileName(BackupFileNaming.COMPACT_TEMPLATE, fixedMillis, utc)
+        )
+        assertEquals(
+            "Office-Docs_2026-12-29_101530.papersnap.backup",
+            BackupFileNaming.formatBackupFileName("Office:Docs_{date}_{time}.papersnap.backup", fixedMillis, utc)
+        )
+        assertEquals(
+            "papersnap_backup_2026-12-29_10-15-30.papersnap.backup",
+            BackupFileNaming.formatBackupFileName("   ", fixedMillis, utc)
+        )
+    }
+
+    @Test
+    fun autoBackupSettings_roundTripAndComputeInterval() {
+        val settings = AppSettings(
+            backupFileNameTemplate = "MyVault_{date}_{time}",
+            autoBackupEnabled = true,
+            autoBackupDays = 1,
+            backupReminderDays = 0,
+            lastBackupMillis = 1000L
+        )
+        val decoded = DocumentLibraryCodec.decodeSettings(DocumentLibraryCodec.encodeSettings(settings))
+        assertEquals("MyVault_{date}_{time}", decoded.backupFileNameTemplate)
+        assertTrue(decoded.autoBackupEnabled)
+        assertEquals(1, decoded.autoBackupDays)
+        assertEquals(1, ExpiryReminderHelper.effectiveBackupIntervalDays(decoded))
+        assertTrue(ExpiryReminderHelper.isBackupOverdue(decoded, nowMillis = 1000L + 86_400_000L))
+        assertFalse(ExpiryReminderHelper.isBackupOverdue(decoded, nowMillis = 1000L + 3_600_000L))
+
+        val legacy = DocumentLibraryCodec.decodeSettings("""{"themeMode":"light"}""")
+        assertEquals(BackupFileNaming.DEFAULT_TEMPLATE, legacy.backupFileNameTemplate)
+        assertFalse(legacy.autoBackupEnabled)
+        assertEquals(7, legacy.autoBackupDays)
+    }
 }

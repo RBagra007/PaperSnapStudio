@@ -32,7 +32,7 @@ Native offline-first Android document scanner and PDF studio built with **Kotlin
 - **Organization, Security & Reminders**:
   - Colored folders, favorites, pin-to-top, tags, long-press multi-select (with **Bulk Folder, Tag, OCR, Merge, Vault, Trash**), Trash retention, full-text OCR search with match snippets, and **1-tap Home-Screen Document Shortcuts**.
   - **App Lock & Secret ID Vault** supporting Android Phone Lock (PIN/Pattern/Password/Biometric) + optional custom 4-digit PIN.
-  - **Streaming `PSB2` Chunked AES-256-GCM Encrypted Backup & Restore** (backward-compatible with legacy `PSB1` backups) + scheduled weekly/monthly backup reminders.
+  - **Streaming `PSB2` Chunked AES-256-GCM Encrypted Backup & Restore** (backward-compatible with legacy `PSB1` backups) with **custom timestamped backup filenames** (`{timestamp}`, `{date}`, `{time}`, `{compact_ts}`, `{readable}`) and **automatic Daily/Weekly/Monthly scheduled backups** (password wrapped via Android Keystore).
   - **Offline Document Expiry Reminders** (30 days before, 7 days before, and expiry day at 9:00 AM, restored after reboot).
   - **Bilingual UI**: English & हिंदी (`Settings → App Language`), Light / Dark / System themes.
 
@@ -48,7 +48,7 @@ Native offline-first Android document scanner and PDF studio built with **Kotlin
 gradle testFullDebugUnitTest testLiteDebugUnitTest assembleLiteRelease assembleFullRelease --no-daemon --max-workers=2
 ```
 
-Unit tests: **67 tests** per flavor across 8 JVM test suites (`app/src/test/java/com/papersnap/studio/core/`).
+Unit tests: **69 tests** per flavor across 8 JVM test suites (`app/src/test/java/com/papersnap/studio/core/`).
 
 Optional release signing environment variables: `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` (falls back to debug keystore when unset).
 

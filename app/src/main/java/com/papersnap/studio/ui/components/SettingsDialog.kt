@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.papersnap.studio.core.AppLanguage
 import com.papersnap.studio.core.AppSettings
+import com.papersnap.studio.core.BackupFileNaming
 import com.papersnap.studio.core.DocumentFolder
 import com.papersnap.studio.core.DocumentNamingHelper
 import com.papersnap.studio.core.EnhancementFilter
@@ -83,6 +84,7 @@ fun SettingsDialog(
     settings: AppSettings,
     folders: List<DocumentFolder> = emptyList(),
     storageBreakdown: StorageBreakdown = StorageBreakdown(),
+    hasAutoBackupPassword: Boolean = false,
     signaturesCount: Int = 0,
     stampsCount: Int = 0,
     defaultSignatureName: String? = null,
@@ -93,6 +95,9 @@ fun SettingsDialog(
     onCleanTempFiles: () -> Unit = {},
     onCleanOriginalBackups: () -> Unit = {},
     onEmptyTrash: () -> Unit = {},
+    onSaveAutoBackupPassword: (String) -> Unit = {},
+    onClearAutoBackupPassword: () -> Unit = {},
+    onRunAutoBackupNow: () -> Unit = {},
     onManageSignaturesAndStamps: () -> Unit = {},
     onPickDefaultSaveFolder: () -> Unit = {},
     onRequestEncryptedBackup: () -> Unit = {},
@@ -102,11 +107,16 @@ fun SettingsDialog(
 ) {
     val context = LocalContext.current
     var showPinSetup by remember { mutableStateOf(false) }
+    var showAutoBackupPwDialog by remember { mutableStateOf(false) }
     var confirmCleanOriginals by remember { mutableStateOf(false) }
     var phoneLockWarning by remember { mutableStateOf<String?>(null) }
 
     BackHandler {
-        if (showPinSetup) showPinSetup = false else onDismiss()
+        when {
+            showAutoBackupPwDialog -> showAutoBackupPwDialog = false
+            showPinSetup -> showPinSetup = false
+            else -> onDismiss()
+        }
     }
 
     // Activity-hosted overlay guarantees accurate system bar insets on Android 15 edge-to-edge.
@@ -547,7 +557,8 @@ fun SettingsDialog(
                     }
 
                     // Encrypted Local Backup & Restore (AES-256-GCM)
-                    val backupOptions = listOf(0 to "Off", 7 to "Weekly", 30 to "Monthly")
+                    val backupOptions = listOf(0 to "Off", 1 to "Daily", 7 to "Weekly", 30 to "Monthly")
+                    val autoIntervalOptions = listOf(1 to "Daily", 7 to "Weekly", 30 to "Monthly")
                     Surface(
                         color = PaperSnapColors.CardAlt,
                         shape = RoundedCornerShape(12.dp),
@@ -569,7 +580,7 @@ fun SettingsDialog(
                             )
                             Text(
                                 text = if (settings.defaultSaveFolderUri != null) {
-                                    "Saves a password-protected .papersnap.backup directly into ${settings.defaultSaveFolderLabel ?: "your default folder"}."
+                                    "Saves timestamped .papersnap.backup directly into ${settings.defaultSaveFolderLabel ?: "your default folder"}."
                                 } else {
                                     "Save a password-protected .papersnap.backup archive to device storage or any cloud folder."
                                 },
@@ -598,11 +609,119 @@ fun SettingsDialog(
                                     Text("Restore", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
                                 }
                             }
-                            Text("Auto-backup reminder", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                backupOptions.forEach { (days, label) ->
-                                    ChoicePill(label, settings.backupReminderDays == days, Modifier.weight(1f)) {
-                                        onSettingsChange(settings.copy(backupReminderDays = days))
+
+                            HorizontalDivider(thickness = 1.dp, color = PaperSnapColors.LineHairline)
+
+                            // Timestamped Backup Filename Format
+                            Text("Backup filename format", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                BackupFileNaming.presetTemplates.forEach { (tpl, label) ->
+                                    ChoicePill(label, settings.backupFileNameTemplate == tpl, horizontalPad = 10) {
+                                        onSettingsChange(settings.copy(backupFileNameTemplate = tpl))
+                                    }
+                                }
+                            }
+                            OutlinedTextField(
+                                value = settings.backupFileNameTemplate,
+                                onValueChange = { next ->
+                                    onSettingsChange(settings.copy(backupFileNameTemplate = next.take(64)))
+                                },
+                                label = { Text("Custom pattern ({timestamp}, {date}, {time})", fontSize = 10.5.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(9.dp),
+                                colors = textFieldColors()
+                            )
+                            val backupPreview = remember(settings.backupFileNameTemplate) {
+                                BackupFileNaming.formatBackupFileName(settings.backupFileNameTemplate)
+                            }
+                            Text(
+                                text = "Preview: $backupPreview",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PaperSnapColors.MintInk
+                            )
+
+                            HorizontalDivider(thickness = 1.dp, color = PaperSnapColors.LineHairline)
+
+                            // Scheduled Automatic Backup (Android Keystore-wrapped password)
+                            SettingsSwitchRow(
+                                title = "Automatic encrypted backup",
+                                subtitle = when {
+                                    settings.autoBackupEnabled && settings.defaultSaveFolderUri == null ->
+                                        "Pick a Default Save Folder above so auto-backup can write files."
+                                    settings.autoBackupEnabled && !hasAutoBackupPassword ->
+                                        "Set an auto-backup password to start saving automatically."
+                                    settings.autoBackupEnabled ->
+                                        "Saves automatically every ${settings.autoBackupDays} day(s) using the timestamp format above."
+                                    else ->
+                                        "Automatically create timestamped encrypted backups into your default folder."
+                                },
+                                checked = settings.autoBackupEnabled,
+                                onCheckedChange = { enabled ->
+                                    if (enabled && settings.defaultSaveFolderUri == null) {
+                                        onPickDefaultSaveFolder()
+                                    } else if (enabled && !hasAutoBackupPassword) {
+                                        showAutoBackupPwDialog = true
+                                    } else {
+                                        onSettingsChange(settings.copy(autoBackupEnabled = enabled))
+                                    }
+                                }
+                            )
+                            if (settings.autoBackupEnabled || hasAutoBackupPassword) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    autoIntervalOptions.forEach { (days, label) ->
+                                        ChoicePill(label, settings.autoBackupDays == days, Modifier.weight(1f)) {
+                                            onSettingsChange(settings.copy(autoBackupDays = days))
+                                        }
+                                    }
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    OutlinedButton(
+                                        onClick = { showAutoBackupPwDialog = true },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(9.dp),
+                                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                                    ) {
+                                        Text(
+                                            if (hasAutoBackupPassword) "Change key" else "Set password",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = PaperSnapColors.InkPrimary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    if (hasAutoBackupPassword && settings.defaultSaveFolderUri != null) {
+                                        OutlinedButton(
+                                            onClick = onRunAutoBackupNow,
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(9.dp),
+                                            border = BorderStroke(1.dp, PaperSnapColors.BrandGreen.copy(alpha = 0.5f))
+                                        ) {
+                                            Text("Run now", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.BrandGreen, maxLines = 1)
+                                        }
+                                    }
+                                    if (hasAutoBackupPassword) {
+                                        OutlinedButton(
+                                            onClick = onClearAutoBackupPassword,
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(9.dp),
+                                            border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                                        ) {
+                                            Text("Clear key", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.DangerRed, maxLines = 1)
+                                        }
+                                    }
+                                }
+                            } else {
+                                Text("Backup reminder", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    backupOptions.forEach { (days, label) ->
+                                        ChoicePill(label, settings.backupReminderDays == days, Modifier.weight(1f)) {
+                                            onSettingsChange(settings.copy(backupReminderDays = days))
+                                        }
                                     }
                                 }
                             }
@@ -882,6 +1001,63 @@ fun SettingsDialog(
                         }
                     }
                 ) { Text("Save PIN", color = Color.White, fontWeight = FontWeight.Bold) }
+            }
+        )
+    }
+
+    if (showAutoBackupPwDialog) {
+        var pw1 by remember { mutableStateOf("") }
+        var pw2 by remember { mutableStateOf("") }
+        var err by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { showAutoBackupPwDialog = false },
+            containerColor = PaperSnapColors.CardWhite,
+            title = { Text("Auto-Backup Password", fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Stored securely on this device using Android Keystore (AES-256-GCM) to encrypt scheduled backups automatically. Remember this password to restore on another phone.",
+                        fontSize = 12.sp,
+                        color = PaperSnapColors.InkMuted
+                    )
+                    OutlinedTextField(
+                        value = pw1,
+                        onValueChange = { pw1 = it },
+                        singleLine = true,
+                        label = { Text("Password (min 4 chars)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        colors = textFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = pw2,
+                        onValueChange = { pw2 = it },
+                        singleLine = true,
+                        label = { Text("Confirm password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        colors = textFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    err?.let { Text(it, fontSize = 11.5.sp, color = PaperSnapColors.DangerRed) }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAutoBackupPwDialog = false }) { Text("Cancel", color = PaperSnapColors.InkPrimary) }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = PaperSnapColors.BrandGreen),
+                    onClick = {
+                        when {
+                            pw1.trim().length < 4 -> err = "Enter at least 4 characters."
+                            pw1 != pw2 -> err = "Passwords do not match."
+                            else -> {
+                                onSaveAutoBackupPassword(pw1.trim())
+                                showAutoBackupPwDialog = false
+                            }
+                        }
+                    }
+                ) { Text("Save & Enable", color = Color.White, fontWeight = FontWeight.Bold) }
             }
         )
     }

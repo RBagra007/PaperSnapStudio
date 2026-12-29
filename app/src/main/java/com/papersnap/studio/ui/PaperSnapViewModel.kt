@@ -9,12 +9,14 @@ import androidx.lifecycle.viewModelScope
 import android.speech.tts.TextToSpeech
 import com.papersnap.studio.core.AnnotationType
 import com.papersnap.studio.core.AppSettings
+import com.papersnap.studio.core.BackupFileNaming
 import com.papersnap.studio.core.DocumentFolder
 import com.papersnap.studio.core.DocumentLibraryCodec
 import com.papersnap.studio.core.DocumentNamingHelper
 import com.papersnap.studio.core.DocumentPage
 import com.papersnap.studio.core.DocumentSortOrder
 import com.papersnap.studio.core.EnhancementFilter
+import com.papersnap.studio.core.ExpiryReminderHelper
 import com.papersnap.studio.core.ExportFormat
 import com.papersnap.studio.core.ExportImageFormat
 import com.papersnap.studio.core.ExportPreset
@@ -47,12 +49,15 @@ import com.papersnap.studio.core.SecurityLock
 import com.papersnap.studio.core.SignatureKind
 import com.papersnap.studio.core.StorageBreakdown
 import com.papersnap.studio.core.sanitizeFileName
+import com.papersnap.studio.data.AutoBackupKeystore
 import com.papersnap.studio.data.OcrEngine
 import com.papersnap.studio.data.OcrLineBox
 import com.papersnap.studio.data.PageRepository
+import com.papersnap.studio.data.SafFolderWriter
 import com.papersnap.studio.reminders.ReminderScheduler
 import com.papersnap.studio.ui.components.CameraScanMode
 import com.papersnap.studio.ui.components.ExportSheetMode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,6 +65,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -207,6 +213,7 @@ data class PaperSnapUiState(
     val printPdfRequest: PrintPdfRequest? = null,
     val showNotice: Boolean = true,
     val storageBreakdown: StorageBreakdown = StorageBreakdown(),
+    val hasAutoBackupPassword: Boolean = false,
     val busyMessage: String? = null,
     val toastMessage: String? = null,
     val loaded: Boolean = false
@@ -315,6 +322,7 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         }
         nextPageId = activeDoc?.nextPageId ?: 1L
         val lockedOnBoot = settings.isSecurityLockActive()
+        val hasAutoPw = AutoBackupKeystore.hasPassword(getApplication())
         _uiState.update {
             it.copy(
                 appSettings = settings,
@@ -329,10 +337,14 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
                 pdfSettings = activeDoc?.pdfSettings ?: PdfExportSettings(),
                 lastExport = activeDoc?.toExportResultOrNull(),
                 qrLogText = savedQrLog,
+                hasAutoBackupPassword = hasAutoPw,
                 isAppUnlocked = !lockedOnBoot,
                 activeTab = if (shortcutId != null && activeDoc?.id == shortcutId) StudioTab.PAGES else StudioTab.DOCS,
                 loaded = true
             )
+        }
+        if (settings.autoBackupEnabled && hasAutoPw && ExpiryReminderHelper.isBackupOverdue(settings)) {
+            runAutoBackupIfDue(force = false)
         }
     }
 
@@ -508,7 +520,11 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         val prev = _uiState.value.appSettings
         _uiState.update { it.copy(appSettings = settings) }
         viewModelScope.launch { repository.saveSettings(settings) }
-        if (prev.backupReminderDays != settings.backupReminderDays || prev.lastBackupMillis != settings.lastBackupMillis) {
+        if (prev.backupReminderDays != settings.backupReminderDays ||
+            prev.lastBackupMillis != settings.lastBackupMillis ||
+            prev.autoBackupEnabled != settings.autoBackupEnabled ||
+            prev.autoBackupDays != settings.autoBackupDays
+        ) {
             ReminderScheduler.scheduleBackupReminder(getApplication(), settings)
         }
     }
@@ -3385,9 +3401,7 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
             repository.saveSettings(snap.appSettings)
             repository.saveSignatures(snap.savedSignatures)
             runCatching {
-                val outBytes = java.io.ByteArrayOutputStream()
-                repository.createEncryptedBackupToStream(password, outBytes)
-                repository.exportBytesToCache(fileName, outBytes.toByteArray())
+                repository.createEncryptedBackupToCacheFile(password, fileName)
             }.onSuccess { cachedFile ->
                 repository.saveSettings(updatedSettings)
                 ReminderScheduler.scheduleBackupReminder(getApplication(), updatedSettings)
@@ -3403,6 +3417,104 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
                     it.copy(
                         busyMessage = null,
                         toastMessage = "Backup failed: ${err.message ?: "error"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun saveAutoBackupPassword(password: String, enableAutoBackup: Boolean = true) {
+        val clean = password.trim()
+        if (clean.length < 4) {
+            _uiState.update { it.copy(toastMessage = "Backup password must be at least 4 characters") }
+            return
+        }
+        runCatching {
+            AutoBackupKeystore.savePassword(getApplication(), clean)
+        }.onSuccess {
+            val updated = _uiState.value.appSettings.copy(
+                autoBackupEnabled = enableAutoBackup
+            )
+            _uiState.update {
+                it.copy(
+                    appSettings = updated,
+                    hasAutoBackupPassword = true,
+                    toastMessage = if (enableAutoBackup) "Auto-backup password saved & enabled" else "Auto-backup password updated"
+                )
+            }
+            viewModelScope.launch { repository.saveSettings(updated) }
+            ReminderScheduler.scheduleBackupReminder(getApplication(), updated)
+        }.onFailure { err ->
+            _uiState.update {
+                it.copy(toastMessage = "Could not store password: ${err.message ?: "error"}")
+            }
+        }
+    }
+
+    fun clearAutoBackupPassword() {
+        AutoBackupKeystore.clearPassword(getApplication())
+        val updated = _uiState.value.appSettings.copy(autoBackupEnabled = false)
+        _uiState.update {
+            it.copy(
+                appSettings = updated,
+                hasAutoBackupPassword = false,
+                toastMessage = "Auto-backup disabled & saved password cleared"
+            )
+        }
+        viewModelScope.launch { repository.saveSettings(updated) }
+        ReminderScheduler.scheduleBackupReminder(getApplication(), updated)
+    }
+
+    fun runAutoBackupIfDue(force: Boolean = true) {
+        val app = getApplication<Application>()
+        val snap = _uiState.value
+        val settings = snap.appSettings
+        val folderUri = settings.defaultSaveFolderUri
+        if (!force && (!settings.autoBackupEnabled || !ExpiryReminderHelper.isBackupOverdue(settings))) return
+        if (folderUri.isNullOrBlank()) {
+            if (force) _uiState.update { it.copy(toastMessage = "Select a default save folder first") }
+            return
+        }
+        val pw = AutoBackupKeystore.loadPassword(app)
+        if (pw == null) {
+            if (force) _uiState.update { it.copy(toastMessage = "Set an auto-backup password first") }
+            return
+        }
+        viewModelScope.launch {
+            if (force) _uiState.update { it.copy(busyMessage = "Running auto-backup…") }
+            val now = System.currentTimeMillis()
+            val fileName = BackupFileNaming.formatBackupFileName(settings.backupFileNameTemplate, now)
+            repository.saveLibrary(snap.documents, snap.activeDocumentId, snap.folders)
+            repository.saveSettings(settings)
+            repository.saveSignatures(snap.savedSignatures)
+            val result = withContext(Dispatchers.IO) {
+                SafFolderWriter.writeStreamToTree(
+                    context = app,
+                    treeUriString = folderUri,
+                    fileName = fileName,
+                    mimeType = "application/octet-stream"
+                ) { out ->
+                    kotlinx.coroutines.runBlocking {
+                        repository.createEncryptedBackupToStream(pw, out)
+                    }
+                }
+            }
+            if (result.isSuccess) {
+                val updated = _uiState.value.appSettings.copy(lastBackupMillis = now)
+                repository.saveSettings(updated)
+                ReminderScheduler.scheduleBackupReminder(app, updated)
+                _uiState.update {
+                    it.copy(
+                        appSettings = updated,
+                        busyMessage = null,
+                        toastMessage = "Auto-backup saved: $fileName"
+                    )
+                }
+            } else if (force) {
+                _uiState.update {
+                    it.copy(
+                        busyMessage = null,
+                        toastMessage = "Auto-backup failed: ${result.exceptionOrNull()?.message ?: "check folder access"}"
                     )
                 }
             }

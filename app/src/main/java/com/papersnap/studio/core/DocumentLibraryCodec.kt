@@ -346,6 +346,9 @@ object DocumentLibraryCodec {
         put("activeScanProfile", settings.activeScanProfile.wireValue)
         put("namingTemplate", settings.namingTemplate)
         put("quickScanFolderId", settings.quickScanFolderId ?: JSONObject.NULL)
+        put("backupFileNameTemplate", settings.backupFileNameTemplate)
+        put("autoBackupEnabled", settings.autoBackupEnabled)
+        put("autoBackupDays", settings.autoBackupDays)
     }.toString()
 
     fun decodeSettings(jsonText: String): AppSettings = runCatching {
@@ -407,7 +410,11 @@ object DocumentLibraryCodec {
             activeScanProfile = ScanProfile.fromWire(o.optString("activeScanProfile", "general")),
             namingTemplate = o.optString("namingTemplate", DocumentNamingHelper.DEFAULT_TEMPLATE)
                 .ifBlank { DocumentNamingHelper.DEFAULT_TEMPLATE },
-            quickScanFolderId = rawQuickFolder
+            quickScanFolderId = rawQuickFolder,
+            backupFileNameTemplate = o.optString("backupFileNameTemplate", BackupFileNaming.DEFAULT_TEMPLATE)
+                .ifBlank { BackupFileNaming.DEFAULT_TEMPLATE },
+            autoBackupEnabled = o.optBoolean("autoBackupEnabled", false),
+            autoBackupDays = o.optInt("autoBackupDays", 7).coerceIn(1, 365)
         )
     }.getOrElse { AppSettings() }
 

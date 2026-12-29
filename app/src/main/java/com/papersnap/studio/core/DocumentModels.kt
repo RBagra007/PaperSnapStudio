@@ -92,7 +92,10 @@ data class AppSettings(
     val defaultStampId: String? = null,
     val activeScanProfile: ScanProfile = ScanProfile.GENERAL,
     val namingTemplate: String = DocumentNamingHelper.DEFAULT_TEMPLATE,
-    val quickScanFolderId: String? = null
+    val quickScanFolderId: String? = null,
+    val backupFileNameTemplate: String = BackupFileNaming.DEFAULT_TEMPLATE,
+    val autoBackupEnabled: Boolean = false,
+    val autoBackupDays: Int = 7
 )
 
 data class StorageBreakdown(

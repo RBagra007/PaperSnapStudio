@@ -84,8 +84,9 @@ object ReminderScheduler {
     fun scheduleBackupReminder(context: Context, settings: AppSettings) {
         val alarm = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         cancelBackupReminder(context)
+        val intervalDays = ExpiryReminderHelper.effectiveBackupIntervalDays(settings)
         val triggerAt = ExpiryReminderHelper.nextBackupReminderMillis(
-            reminderDays = settings.backupReminderDays,
+            reminderDays = intervalDays,
             lastBackupMillis = settings.lastBackupMillis
         ) ?: return
         val intent = Intent(context, ReminderReceiver::class.java).apply {
