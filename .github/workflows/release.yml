@@ -1,0 +1,117 @@
+name: Build and Release APKs
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release tag to create or update (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Ensure Android SDK 35 is installed
+        run: |
+          if [ ! -d "${ANDROID_HOME}/platforms/android-35" ] || [ ! -d "${ANDROID_HOME}/build-tools/35.0.0" ]; then
+            SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+          fi
+
+      - name: Set up Gradle 8.8
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.8'
+
+      - name: Run unit tests and build debug APKs
+        run: gradle testDebugUnitTest assembleDebug --no-daemon
+
+      - name: Upload APKs to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ github.event.inputs.tag_name }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          APK_DIR="app/build/outputs/apk/debug"
+
+          ls -lh "${APK_DIR}"/*.apk
+          (
+            cd "${APK_DIR}"
+            sha256sum app-arm64-v8a-debug.apk app-armeabi-v7a-debug.apk app-universal-debug.apk > SHA256SUMS.txt
+          )
+          CHECKSUMS="$(cat "${APK_DIR}/SHA256SUMS.txt")"
+
+          cat > /tmp/release_notes.md <<EOF
+          Release **PaperSnap Studio ${TAG}** (\`com.papersnap.studio\`, \`minSdk 24\`, \`targetSdk 35\`) — offline-first Android document scanner and PDF studio built with Kotlin, Jetpack Compose, Material 3, CameraX, bundled ML Kit OCR/QR, and PDFBox Android.
+
+          ## Downloads
+
+          | File | Recommended For |
+          | --- | --- |
+          | \`app-arm64-v8a-debug.apk\` | Most modern 64-bit Android phones (recommended) |
+          | \`app-armeabi-v7a-debug.apk\` | Older 32-bit Android devices |
+          | \`app-universal-debug.apk\` | Universal fallback (all ABIs) |
+
+          > **Note:** These APKs are **debug-signed** CI builds from commit \`${GITHUB_SHA::7}\`. You may need to allow "Install unknown apps" on your device.
+
+          ### SHA-256 Checksums
+          \`\`\`text
+          ${CHECKSUMS}
+          \`\`\`
+
+          ## Highlights
+
+          - **100% Offline & Local-First:** All scans, OCR, QR logs, signatures, stamps, edits, backups, and exports stay on your device.
+          - **Built-in CameraX Scanner:** Live 4-corner edge detection, Auto-Capture mode, flash/torch, pinch-to-zoom (\`1x/2x\`), volume-button shutter, transparent bottom overlay, and **ID Card Scan Mode (1-side & 2-side A4 sheet)**.
+          - **Direct QR & Barcode Scanner:** Instant decoded value display in both QR and normal camera modes with persistent \`papersnap_qr_scans.txt\` log.
+          - **Smooth Crop & Image Filters:** 4 corner + 4 mid-edge handles, precision drag sensitivity, magnifier loupe, Rotate \`90°\`, \`Auto-crop all\`, non-destructive original backup, and filters (\`Original\`, \`Whitepaper\`, \`Whiteboard\`, \`Grayscale\`, \`B&W\`, \`Color boost\`, anti-glare & book-spread split).
+          - **Multi-Language Offline OCR & TTS:** Bundled ML Kit v2 models for Auto (EN + Hindi), English/Latin, Hindi/Devanagari, Chinese, Japanese, and Korean, plus receipt extractor and TTS read-aloud.
+          - **Digital Signatures, Rubber Stamps & Logos:** Draw or upload photos with automatic shadow-aware paper background removal (\`Original\`, \`Blue Pen\`, \`Black Ink\`, \`Teal\`, \`Stamp Red\`), managed in **Settings → Digital Signatures & Stamps** with optional details and defaults.
+          - **Complete PDF Toolbox:** Export / Save / Print (\`PDF\`, \`Lock PDF\`, \`JPEG\`, \`PNG\`, \`Long Image\`, \`DOCX\`, \`XLSX\`, \`CSV\`), **Multi-PDF Merge**, **Single-PDF Visual Page Extractor** (select, reorder, rotate \`90°\`), **Password-Protected PDF Unlock**, and configurable **Default Save Location / Always Ask**.
+          - **Organization, Security & Reminders:** Folders, favorites, pin-to-top, tags, long-press multi-select, Trash retention, **1-tap Home-Screen Document Shortcuts**, **App Lock & Secret ID Vault** (Phone Lock/Biometric + optional 4-digit PIN), **AES-256 encrypted backup & restore** with scheduled backup reminders, **offline document expiry reminders**, and English/Hindi UI with Light/Dark/System themes.
+
+          ## Build Verification
+          - \`gradle testDebugUnitTest assembleDebug --no-daemon\` passed in GitHub Actions (58 unit tests across 7 JVM test suites).
+
+          ---
+          Made by **Raman Mehta** · \`mehta.raman1991@gmail.com\`
+          EOF
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release edit "${TAG}" --title "PaperSnap Studio ${TAG}" --notes-file /tmp/release_notes.md --latest
+            gh release upload "${TAG}" \
+              "${APK_DIR}/app-arm64-v8a-debug.apk" \
+              "${APK_DIR}/app-armeabi-v7a-debug.apk" \
+              "${APK_DIR}/app-universal-debug.apk" \
+              "${APK_DIR}/SHA256SUMS.txt" \
+              --clobber
+          else
+            gh release create "${TAG}" \
+              "${APK_DIR}/app-arm64-v8a-debug.apk" \
+              "${APK_DIR}/app-armeabi-v7a-debug.apk" \
+              "${APK_DIR}/app-universal-debug.apk" \
+              "${APK_DIR}/SHA256SUMS.txt" \
+              --title "PaperSnap Studio ${TAG}" \
+              --notes-file /tmp/release_notes.md \
+              --latest
+          fi
