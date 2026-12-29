@@ -30,10 +30,12 @@ import androidx.exifinterface.media.ExifInterface
 import com.papersnap.studio.core.AnnotationType
 import com.papersnap.studio.core.AppSettings
 import com.papersnap.studio.core.BackupCrypto
+import com.papersnap.studio.core.CollageLayout
 import com.papersnap.studio.core.DocumentFolder
 import com.papersnap.studio.core.DocumentLibraryCodec
 import com.papersnap.studio.core.DocumentLibrarySnapshot
 import com.papersnap.studio.core.DocumentPage
+import com.papersnap.studio.core.DocumentTextExporter
 import com.papersnap.studio.core.EnhancementFilter
 import com.papersnap.studio.core.ExportImageFormat
 import com.papersnap.studio.core.ExportResult
@@ -43,6 +45,11 @@ import com.papersnap.studio.core.IdCardSheetConfig
 import com.papersnap.studio.core.IdCardSideMode
 import com.papersnap.studio.core.ImageFilterMath
 import com.papersnap.studio.core.MarkupCodec
+import com.papersnap.studio.core.PageCleanupProcessor
+import com.papersnap.studio.core.PassportBgTint
+import com.papersnap.studio.core.PassportPhotoLayoutEngine
+import com.papersnap.studio.core.PassportPhotoPreset
+import com.papersnap.studio.core.PassportSheetSize
 import com.papersnap.studio.core.PdfExportSettings
 import com.papersnap.studio.core.PdfFilePageImage
 import com.papersnap.studio.core.PdfGenerator
@@ -50,15 +57,18 @@ import com.papersnap.studio.core.PdfPageImage
 import com.papersnap.studio.core.PointD
 import com.papersnap.studio.core.PortablePageData
 import com.papersnap.studio.core.ProjectJsonCodec
+import com.papersnap.studio.core.ProofCollageEngine
 import com.papersnap.studio.core.QrTextLogFormatter
 import com.papersnap.studio.core.SavedDocument
 import com.papersnap.studio.core.SavedSignature
 import com.papersnap.studio.core.SignatureBackgroundRemover
 import com.papersnap.studio.core.StorageBreakdown
+import com.papersnap.studio.core.WatermarkPosition
 import com.papersnap.studio.core.sanitizeFileName
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -87,6 +97,7 @@ class PageRepository(private val context: Context) {
 
     private val pagesDir = File(context.filesDir, "pages").apply { mkdirs() }
     private val signaturesDir = File(context.filesDir, "signatures").apply { mkdirs() }
+    private val voiceMemosDir = File(context.filesDir, "voice_memos").apply { mkdirs() }
     private val cameraDir = File(context.cacheDir, "camera").apply { mkdirs() }
     private val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
     private val tempPdfDir = File(context.cacheDir, "pdf_import").apply { mkdirs() }
@@ -107,6 +118,8 @@ class PageRepository(private val context: Context) {
 
     fun pageFile(fileName: String): File = File(pagesDir, fileName)
     fun signatureFile(fileName: String): File = File(signaturesDir, fileName)
+    fun voiceMemoFile(fileName: String): File = File(voiceMemosDir, fileName)
+    fun voiceMemosDirectory(): File = voiceMemosDir
 
     fun createTempCameraFile(): File =
         File(cameraDir, "capture_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg")
@@ -822,11 +835,16 @@ class PageRepository(private val context: Context) {
         page: DocumentPage,
         maxSide: Int,
         signatures: Map<String, SavedSignature> = emptyMap(),
-        watermarkText: String = ""
+        watermarkText: String = "",
+        watermarkLogo: Bitmap? = null,
+        watermarkPosition: WatermarkPosition = WatermarkPosition.DIAGONAL,
+        watermarkOpacity: Float = 0.25f,
+        watermarkAngleDeg: Float = -32f
     ): Bitmap? = withContext(Dispatchers.IO) {
         val rotated = loadRotatedBitmap(page, maxSide) ?: return@withContext null
         val processed = processPagePixelsAndMatrix(rotated, page)
-        val needsDraw = page.annotations.isNotEmpty() || watermarkText.isNotBlank()
+        val hasLogo = watermarkLogo != null && !watermarkLogo.isRecycled
+        val needsDraw = page.annotations.isNotEmpty() || watermarkText.isNotBlank() || hasLogo
         val finalBmp = if (needsDraw) {
             val mutable = if (processed.isMutable) processed else processed.copy(Bitmap.Config.ARGB_8888, true).also {
                 if (processed !== rotated) processed.recycle()
@@ -837,8 +855,15 @@ class PageRepository(private val context: Context) {
                 emptyMap()
             }
             AnnotationRenderer.drawAnnotations(mutable, page.annotations, signatures, sigBitmaps)
-            if (watermarkText.isNotBlank()) {
-                AnnotationRenderer.drawWatermark(mutable, watermarkText)
+            if (watermarkText.isNotBlank() || hasLogo) {
+                AnnotationRenderer.drawWatermark(
+                    target = mutable,
+                    watermarkText = watermarkText,
+                    logoBitmap = watermarkLogo,
+                    position = watermarkPosition,
+                    opacity = watermarkOpacity,
+                    angleDeg = watermarkAngleDeg
+                )
             }
             mutable
         } else {
@@ -1081,6 +1106,7 @@ class PageRepository(private val context: Context) {
             pageFile(page.fileName).delete()
             page.originalFileName?.let { pageFile(it).delete() }
         }
+        doc.voiceMemoFileName?.let { voiceMemoFile(it).delete() }
         File(exportsDir, sanitizeFileName(doc.id)).deleteRecursively()
         doc.lastExportedPdfPath?.let { File(it).delete() }
     }
@@ -1101,11 +1127,19 @@ class PageRepository(private val context: Context) {
         userPassword: String? = null
     ): ExportResult = withContext(Dispatchers.IO) {
         require(pages.isNotEmpty()) { "No pages to export" }
-        val nonAsciiWatermark = settings.watermarkText.trim().takeIf { wm ->
-            wm.isNotEmpty() && !wm.all { it.code in 0x20..0x7E }
-        }.orEmpty()
-        // Avoid double-drawing watermark if it was baked onto the bitmap for Unicode/Hindi support
-        val pdfSettingsForWriter = if (nonAsciiWatermark.isNotEmpty()) {
+        val watermarkLogo = settings.watermarkSignatureId?.let { id ->
+            signatures[id]?.imageFileName?.let { loadSignatureBitmapSync(it) }
+        }
+        val cleanWm = settings.watermarkText.trim()
+        val nonAsciiWatermark = cleanWm.isNotEmpty() && !cleanWm.all { it.code in 0x20..0x7E }
+        val bakeWatermarkOnBitmap = watermarkLogo != null ||
+            nonAsciiWatermark ||
+            (cleanWm.isNotEmpty() && settings.watermarkPosition != WatermarkPosition.DIAGONAL) ||
+            (cleanWm.isNotEmpty() && settings.watermarkOpacity != 0.25f) ||
+            (cleanWm.isNotEmpty() && settings.watermarkAngleDeg != -32f)
+        val bitmapWatermarkText = if (bakeWatermarkOnBitmap) cleanWm else ""
+        // Avoid double-drawing watermark if it was baked onto the bitmap for logo/Unicode/custom layout
+        val pdfSettingsForWriter = if (bakeWatermarkOnBitmap) {
             settings.copy(watermarkText = "")
         } else {
             settings
@@ -1141,7 +1175,11 @@ class PageRepository(private val context: Context) {
                             page = page,
                             maxSide = maxSide,
                             signatures = signatures,
-                            watermarkText = nonAsciiWatermark
+                            watermarkText = bitmapWatermarkText,
+                            watermarkLogo = watermarkLogo,
+                            watermarkPosition = settings.watermarkPosition,
+                            watermarkOpacity = settings.watermarkOpacity,
+                            watermarkAngleDeg = settings.watermarkAngleDeg
                         ) ?: throw IllegalStateException("Could not read ${page.name}")
                         val pageTmp = File(stageDir, "p_$idx.jpg")
                         // Fresh JPEG re-encode automatically strips EXIF camera/GPS metadata
@@ -1156,7 +1194,8 @@ class PageRepository(private val context: Context) {
                                 jpegFile = pageTmp,
                                 width = w,
                                 height = h,
-                                text = page.text
+                                text = page.text,
+                                bookmarkTitle = page.bookmarkTitle.ifBlank { page.name }
                             )
                         )
                     }
@@ -1308,6 +1347,11 @@ class PageRepository(private val context: Context) {
                         addFileIfExists("signatures/${sigFile.name}", sigFile)
                     }
                 }
+                voiceMemosDir.listFiles()?.forEach { memoFile ->
+                    if (memoFile.isFile) {
+                        addFileIfExists("voice_memos/${memoFile.name}", memoFile)
+                    }
+                }
             }
             tempZip.inputStream().buffered().use { zipIn ->
                 BackupCrypto.encryptStream(zipIn, password, outputStream.buffered())
@@ -1322,6 +1366,7 @@ class PageRepository(private val context: Context) {
         val tempZip = File(exportsDir, "restore_stage_${UUID.randomUUID()}.zip")
         val canonicalPagesRoot = pagesDir.canonicalPath
         val canonicalSigsRoot = signaturesDir.canonicalPath
+        val canonicalMemosRoot = voiceMemosDir.canonicalPath
         var restoredEntries = 0
         try {
             tempZip.outputStream().buffered().use { zipOut ->
@@ -1351,6 +1396,15 @@ class PageRepository(private val context: Context) {
                             if (fileName.isNotBlank()) {
                                 val target = File(signaturesDir, fileName)
                                 if (target.canonicalPath.startsWith(canonicalSigsRoot)) {
+                                    target.outputStream().buffered().use { zis.copyTo(it) }
+                                }
+                            }
+                        }
+                        name.startsWith("voice_memos/") && !entry.isDirectory -> {
+                            val fileName = name.removePrefix("voice_memos/").substringAfterLast('/')
+                            if (fileName.isNotBlank()) {
+                                val target = File(voiceMemosDir, fileName)
+                                if (target.canonicalPath.startsWith(canonicalMemosRoot)) {
                                     target.outputStream().buffered().use { zis.copyTo(it) }
                                 }
                             }
@@ -1723,6 +1777,315 @@ class PageRepository(private val context: Context) {
     suspend fun exportQrScansTextToCache(): File = withContext(Dispatchers.IO) {
         val content = if (qrScansFile.exists()) qrScansFile.readText(Charsets.UTF_8) else ""
         exportBytesToCache(QrTextLogFormatter.LOG_FILE_NAME, content.toByteArray(Charsets.UTF_8))
+    }
+
+    suspend fun composePassportSheet(
+        page: DocumentPage,
+        preset: PassportPhotoPreset,
+        sheetSize: PassportSheetSize,
+        bgTint: PassportBgTint,
+        maxCopies: Int,
+        signatures: Map<String, SavedSignature> = emptyMap(),
+        fileNameBase: String = "passport-sheet"
+    ): ExportResult = withContext(Dispatchers.IO) {
+        val plan = PassportPhotoLayoutEngine.computeSheet(
+            preset = preset,
+            sheet = sheetSize,
+            dpi = 300,
+            maxCopies = maxCopies
+        )
+        val raw = loadEnhancedBitmap(page, maxSide = 1200, signatures = signatures)
+            ?: throw IllegalStateException("Could not load source photo")
+        val photoBmp = if (bgTint.argb != null) {
+            val w = raw.width
+            val h = raw.height
+            val pixels = IntArray(w * h)
+            raw.getPixels(pixels, 0, w, 0, 0, w, h)
+            val tinted = PassportPhotoLayoutEngine.applyEdgeBackdropTint(pixels, w, h, bgTint.argb)
+            val out = Bitmap.createBitmap(tinted, w, h, Bitmap.Config.ARGB_8888)
+            raw.recycle()
+            out
+        } else {
+            raw
+        }
+
+        val sheetBmp = Bitmap.createBitmap(plan.sheetWidthPx, plan.sheetHeightPx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(sheetBmp)
+        canvas.drawColor(Color.WHITE)
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#CBD5D0")
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+        }
+        val drawPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        for (cell in plan.cells) {
+            // Center-crop photo to match exact passport aspect ratio without stretching
+            val srcAspect = photoBmp.width.toFloat() / photoBmp.height.coerceAtLeast(1).toFloat()
+            val dstAspect = cell.width.toFloat() / cell.height.coerceAtLeast(1).toFloat()
+            val srcRect = if (srcAspect > dstAspect) {
+                val cw = (photoBmp.height * dstAspect).roundToInt().coerceIn(1, photoBmp.width)
+                val sx = (photoBmp.width - cw) / 2
+                android.graphics.Rect(sx, 0, sx + cw, photoBmp.height)
+            } else {
+                val ch = (photoBmp.width / dstAspect).roundToInt().coerceIn(1, photoBmp.height)
+                val sy = (photoBmp.height - ch) / 2
+                android.graphics.Rect(0, sy, photoBmp.width, sy + ch)
+            }
+            val dstRect = RectF(cell.left.toFloat(), cell.top.toFloat(), (cell.left + cell.width).toFloat(), (cell.top + cell.height).toFloat())
+            canvas.drawBitmap(photoBmp, srcRect, dstRect, drawPaint)
+            canvas.drawRect(dstRect, borderPaint)
+        }
+        photoBmp.recycle()
+
+        val jpegBytes = ByteArrayOutputStream().use { bos ->
+            sheetBmp.compress(Bitmap.CompressFormat.JPEG, 94, bos)
+            bos.toByteArray()
+        }
+        val sw = sheetBmp.width
+        val sh = sheetBmp.height
+        sheetBmp.recycle()
+
+        val cleanName = "${sanitizeFileName(fileNameBase)}.pdf"
+        val pdfBytes = PdfGenerator.generate(
+            items = listOf(PdfPageImage(jpegBytes, sw, sh, "", "Passport Sheet")),
+            settings = PdfExportSettings(
+                fileName = sanitizeFileName(fileNameBase),
+                paperSize = if (sheetSize == PassportSheetSize.A4) com.papersnap.studio.core.PaperSize.A4 else com.papersnap.studio.core.PaperSize.FIT_IMAGE,
+                margin = com.papersnap.studio.core.PageMargin.NONE,
+                addPageNumbers = false,
+                addBookmarks = false
+            )
+        )
+        val outDir = File(exportsDir, "passport").apply { mkdirs() }
+        val outFile = File(outDir, cleanName)
+        outFile.writeBytes(pdfBytes)
+        ExportResult(
+            fileName = cleanName,
+            absolutePath = outFile.absolutePath,
+            pageCount = 1,
+            sizeBytes = outFile.length()
+        )
+    }
+
+    suspend fun composeProofCollage(
+        pages: List<DocumentPage>,
+        layout: CollageLayout,
+        pageId: Long,
+        name: String,
+        showLabels: Boolean = true,
+        signatures: Map<String, SavedSignature> = emptyMap()
+    ): DocumentPage = withContext(Dispatchers.IO) {
+        val sheetW = 1654
+        val sheetH = 2339
+        val out = Bitmap.createBitmap(sheetW, sheetH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(Color.WHITE)
+        val slots = ProofCollageEngine.computeSlots(pages.size, layout, sheetW, sheetH)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#B6C5BF")
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+        }
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#475852")
+            textSize = 24f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        slots.forEachIndexed { idx, slot ->
+            val page = pages.getOrNull(idx) ?: return@forEachIndexed
+            val bmp = loadEnhancedBitmap(page, maxSide = 1400, signatures = signatures) ?: return@forEachIndexed
+            val labelReserve = if (showLabels) 34f else 0f
+            val availH = (slot.height - labelReserve).coerceAtLeast(10f)
+            val scale = minOf(slot.width.toFloat() / bmp.width.coerceAtLeast(1), availH / bmp.height.coerceAtLeast(1))
+            val dw = bmp.width * scale
+            val dh = bmp.height * scale
+            val dx = slot.left + (slot.width - dw) / 2f
+            val dy = slot.top + (availH - dh) / 2f
+            val dst = RectF(dx, dy, dx + dw, dy + dh)
+            canvas.drawBitmap(bmp, null, dst, paint)
+            canvas.drawRect(dst, borderPaint)
+            if (showLabels) {
+                canvas.drawText(page.name.take(36), slot.left + slot.width / 2f, slot.top + slot.height - 6f, labelPaint)
+            }
+            bmp.recycle()
+        }
+        val fileName = saveBitmapToNewPage(out)
+        val hash = computeBitmapHash(out)
+        out.recycle()
+        DocumentPage(
+            id = pageId,
+            name = name,
+            fileName = fileName,
+            widthPx = sheetW,
+            heightPx = sheetH,
+            pageHash = hash
+        )
+    }
+
+    suspend fun compressExistingPdf(
+        sourcePdf: File,
+        targetMaxSizeKb: Int,
+        outputBaseName: String,
+        password: String? = null
+    ): ExportResult = withContext(Dispatchers.IO) {
+        val workingPdf = if (!password.isNullOrEmpty() || isPdfPasswordProtected(sourcePdf)) {
+            unlockPdfToTempFile(sourcePdf, password.orEmpty())
+        } else {
+            sourcePdf
+        }
+        val stageDir = File(exportsDir, "compress_${UUID.randomUUID()}").apply { mkdirs() }
+        val cleanName = "${sanitizeFileName(outputBaseName)}_compressed.pdf"
+        val outDir = File(exportsDir, "compressed").apply { mkdirs() }
+        val outFile = File(outDir, cleanName)
+        val targetBytes = targetMaxSizeKb.coerceAtLeast(50).toLong() * 1024L
+        val attempts = listOf(1800 to 78, 1500 to 62, 1250 to 50, 1000 to 38, 820 to 28, 660 to 22)
+        var pageCount = 0
+        try {
+            ParcelFileDescriptor.open(workingPdf, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+                PdfRenderer(descriptor).use { pdf ->
+                    pageCount = pdf.pageCount
+                    for ((maxSide, quality) in attempts) {
+                        val fileItems = ArrayList<PdfFilePageImage>(pageCount)
+                        try {
+                            for (i in 0 until pageCount) {
+                                val page = pdf.openPage(i)
+                                try {
+                                    val longest = max(page.width, page.height).coerceAtLeast(1)
+                                    val scale = (maxSide.toFloat() / longest).coerceIn(0.4f, 2.5f)
+                                    val w = (page.width * scale).roundToInt().coerceAtLeast(1)
+                                    val h = (page.height * scale).roundToInt().coerceAtLeast(1)
+                                    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                                    bmp.eraseColor(Color.WHITE)
+                                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                    val tmp = File(stageDir, "cp_$i.jpg")
+                                    tmp.outputStream().buffered().use { out ->
+                                        bmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                                    }
+                                    bmp.recycle()
+                                    fileItems.add(PdfFilePageImage(tmp, w, h, "", "Page ${i + 1}"))
+                                } finally {
+                                    page.close()
+                                }
+                            }
+                            val written = outFile.outputStream().buffered().use { out ->
+                                PdfGenerator.generateToStream(
+                                    items = fileItems,
+                                    settings = PdfExportSettings(
+                                        fileName = sanitizeFileName(outputBaseName),
+                                        paperSize = com.papersnap.studio.core.PaperSize.FIT_IMAGE,
+                                        margin = com.papersnap.studio.core.PageMargin.NONE,
+                                        addPageNumbers = false,
+                                        addBookmarks = pageCount >= 2
+                                    ),
+                                    outputStream = out
+                                )
+                            }
+                            if (written <= targetBytes) break
+                        } finally {
+                            fileItems.forEach { it.jpegFile.delete() }
+                        }
+                    }
+                }
+            }
+        } finally {
+            stageDir.deleteRecursively()
+            if (workingPdf !== sourcePdf) deleteTempPdf(workingPdf)
+        }
+        ExportResult(
+            fileName = cleanName,
+            absolutePath = outFile.absolutePath,
+            pageCount = pageCount,
+            sizeBytes = outFile.length()
+        )
+    }
+
+    suspend fun extractTextFromPdfPages(pdfFile: File, password: String? = null): List<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensurePdfBoxInit()
+            val doc = if (!password.isNullOrEmpty()) PDDocument.load(pdfFile, password) else PDDocument.load(pdfFile)
+            doc.use { pd ->
+                val stripper = PDFTextStripper()
+                (1..pd.numberOfPages).map { p ->
+                    stripper.startPage = p
+                    stripper.endPage = p
+                    stripper.getText(pd).trim()
+                }
+            }
+        }.getOrElse { emptyList() }
+    }
+
+    suspend fun applyFingerRemovalToPage(page: DocumentPage): CropApplyResult? = withContext(Dispatchers.IO) {
+        val raw = loadRotatedBitmap(page, maxSide = 2200) ?: return@withContext null
+        val backupName = ensureOriginalBackup(page)
+        val w = raw.width
+        val h = raw.height
+        val pixels = IntArray(w * h)
+        raw.getPixels(pixels, 0, w, 0, 0, w, h)
+        val (cleaned, replaced) = PageCleanupProcessor.removeBorderFingers(pixels, w, h)
+        raw.recycle()
+        if (replaced == 0) return@withContext CropApplyResult(backupName, w, h)
+        val outBmp = Bitmap.createBitmap(cleaned, w, h, Bitmap.Config.ARGB_8888)
+        FileOutputStream(pageFile(page.fileName)).use { outBmp.compress(Bitmap.CompressFormat.JPEG, 94, it) }
+        outBmp.recycle()
+        evictCacheFor(page.fileName)
+        CropApplyResult(backupName, w, h)
+    }
+
+    suspend fun applyBookDewarpToPage(page: DocumentPage): CropApplyResult? = withContext(Dispatchers.IO) {
+        val raw = loadRotatedBitmap(page, maxSide = 2200) ?: return@withContext null
+        val backupName = ensureOriginalBackup(page)
+        val w = raw.width
+        val h = raw.height
+        val pixels = IntArray(w * h)
+        raw.getPixels(pixels, 0, w, 0, 0, w, h)
+        val dewarped = PageCleanupProcessor.dewarpBookCurvature(pixels, w, h)
+        raw.recycle()
+        val outBmp = Bitmap.createBitmap(dewarped, w, h, Bitmap.Config.ARGB_8888)
+        FileOutputStream(pageFile(page.fileName)).use { outBmp.compress(Bitmap.CompressFormat.JPEG, 94, it) }
+        outBmp.recycle()
+        evictCacheFor(page.fileName)
+        CropApplyResult(backupName, w, h)
+    }
+
+    private fun ensureOriginalBackup(page: DocumentPage): String {
+        return page.originalFileName?.takeIf { pageFile(it).exists() } ?: run {
+            val newBackup = "orig_${UUID.randomUUID()}.jpg"
+            pageFile(page.fileName).copyTo(pageFile(newBackup), overwrite = true)
+            newBackup
+        }
+    }
+
+    suspend fun exportDocumentTextFile(docTitle: String, pages: List<DocumentPage>, asMarkdown: Boolean): File =
+        withContext(Dispatchers.IO) {
+            val content = if (asMarkdown) {
+                DocumentTextExporter.toMarkdown(docTitle, pages)
+            } else {
+                DocumentTextExporter.toPlainText(docTitle, pages)
+            }
+            val ext = if (asMarkdown) "md" else "txt"
+            exportBytesToCache("${sanitizeFileName(docTitle)}.$ext", content.toByteArray(Charsets.UTF_8))
+        }
+
+    suspend fun exportPlainTextCacheFile(fileName: String, content: String): File =
+        exportBytesToCache(fileName, content.toByteArray(Charsets.UTF_8))
+
+    suspend fun exportBitmapPngToCache(fileName: String, bitmap: Bitmap): File = withContext(Dispatchers.IO) {
+        val outDir = File(exportsDir, "qr").apply { mkdirs() }
+        val file = File(outDir, fileName)
+        FileOutputStream(file).use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+        file
+    }
+
+    suspend fun saveGeneratedQrAsStamp(bitmap: Bitmap): String? = saveUploadedSignatureImage(bitmap)
+
+    suspend fun deleteVoiceMemoFile(fileName: String?) = withContext(Dispatchers.IO) {
+        if (!fileName.isNullOrBlank()) {
+            runCatching { voiceMemoFile(fileName).delete() }
+        }
     }
 
     private fun computeBitmapHash(bitmap: Bitmap): String {

@@ -65,7 +65,9 @@ enum class ExportFormat(
     LONG_IMAGE("long_image", "Long Scrolling Image", "Long Img", ".jpg", "image/jpeg"),
     DOCX("docx", "Word Document", "DOCX", ".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
     XLSX("xlsx", "Excel Spreadsheet", "XLSX", ".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
-    CSV("csv", "Receipts CSV", "CSV", ".csv", "text/csv");
+    CSV("csv", "Receipts CSV", "CSV", ".csv", "text/csv"),
+    TXT("txt", "Plain Text", "TXT", ".txt", "text/plain"),
+    MD("md", "Markdown", "MD", ".md", "text/markdown");
 
     companion object {
         fun fromWire(value: String?): ExportFormat =
@@ -94,6 +96,19 @@ enum class WatermarkPreset(val label: String, val text: String) {
     COPY("COPY ONLY", "COPY ONLY"),
     VERIFIED("VERIFIED", "VERIFIED"),
     CUSTOM("Custom", "")
+}
+
+enum class WatermarkPosition(val wireValue: String, val label: String) {
+    DIAGONAL("diagonal", "Diagonal"),
+    CENTER("center", "Center"),
+    TOP_RIGHT("top_right", "Top-Right"),
+    BOTTOM_RIGHT("bottom_right", "Bottom-Right"),
+    TILED("tiled", "Tiled");
+
+    companion object {
+        fun fromWire(value: String?): WatermarkPosition =
+            entries.firstOrNull { it.wireValue.equals(value, ignoreCase = true) } ?: DIAGONAL
+    }
 }
 
 enum class AnnotationType(val wireValue: String) {

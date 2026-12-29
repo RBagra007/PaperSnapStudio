@@ -59,7 +59,8 @@ object AnnotationRenderer {
                         path.lineTo(ann.points[i].x * w, ann.points[i].y * h)
                     }
                     strokePaint.color = if (ann.type == AnnotationType.ERASER) {
-                        Color.WHITE
+                        val c = ann.colorArgb.toInt()
+                        if ((c ushr 24) == 0 || c == 0xFF102B27.toInt()) Color.WHITE else c
                     } else {
                         ann.colorArgb.toInt()
                     }
@@ -160,28 +161,100 @@ object AnnotationRenderer {
         }
     }
 
-    /** Renders a subtle diagonal watermark directly onto a bitmap (supports Unicode/Hindi text!). */
-    fun drawWatermark(target: Bitmap, watermarkText: String) {
+    /** Renders text or transparent logo/stamp watermarks with configurable position, opacity, and angle. */
+    fun drawWatermark(
+        target: Bitmap,
+        watermarkText: String,
+        logoBitmap: Bitmap? = null,
+        position: com.papersnap.studio.core.WatermarkPosition = com.papersnap.studio.core.WatermarkPosition.DIAGONAL,
+        opacity: Float = 0.25f,
+        angleDeg: Float = -32f
+    ) {
         val text = watermarkText.trim()
-        if (text.isEmpty()) return
+        val hasLogo = logoBitmap != null && !logoBitmap.isRecycled
+        if (text.isEmpty() && !hasLogo) return
+
         val canvas = Canvas(target)
         val w = target.width.toFloat()
         val h = target.height.toFloat()
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(64, 24, 52, 44)
-            textSize = (min(w, h) * 0.072f).coerceIn(22f, 110f)
+        val alphaInt = (opacity.coerceIn(0.06f, 0.85f) * 255f).roundToInt()
+
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(alphaInt, 24, 52, 44)
+            textSize = (min(w, h) * 0.068f).coerceIn(20f, 108f)
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
-        canvas.save()
-        canvas.rotate(-32f, w / 2f, h / 2f)
-        val stepY = (paint.textSize * 4.2f).coerceAtLeast(120f)
-        var y = -h * 0.25f
-        while (y < h * 1.25f) {
-            canvas.drawText(text, w / 2f, y, paint)
-            y += stepY
+        val logoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            alpha = alphaInt
         }
-        canvas.restore()
+
+        fun drawLogoAt(cx: Float, cy: Float, maxSize: Float, rot: Float) {
+            val bmp = logoBitmap ?: return
+            val aspect = bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()
+            val dw = if (aspect >= 1f) maxSize else maxSize * aspect
+            val dh = if (aspect >= 1f) maxSize / aspect else maxSize
+            canvas.save()
+            canvas.rotate(rot, cx, cy)
+            canvas.drawBitmap(bmp, null, RectF(cx - dw / 2f, cy - dh / 2f, cx + dw / 2f, cy + dh / 2f), logoPaint)
+            canvas.restore()
+        }
+
+        when (position) {
+            com.papersnap.studio.core.WatermarkPosition.TILED -> {
+                canvas.save()
+                canvas.rotate(angleDeg, w / 2f, h / 2f)
+                val stepY = (min(w, h) * 0.24f).coerceAtLeast(130f)
+                val stepX = (min(w, h) * 0.42f).coerceAtLeast(190f)
+                var y = -h * 0.35f
+                while (y < h * 1.35f) {
+                    var x = -w * 0.25f
+                    while (x < w * 1.25f) {
+                        if (hasLogo) drawLogoAt(x, y, min(w, h) * 0.14f, 0f)
+                        if (text.isNotEmpty()) canvas.drawText(text, x, y + if (hasLogo) min(w, h) * 0.09f else 0f, textPaint)
+                        x += stepX
+                    }
+                    y += stepY
+                }
+                canvas.restore()
+            }
+            com.papersnap.studio.core.WatermarkPosition.DIAGONAL -> {
+                canvas.save()
+                canvas.rotate(angleDeg, w / 2f, h / 2f)
+                if (hasLogo) drawLogoAt(w / 2f, h / 2f, min(w, h) * 0.34f, 0f)
+                if (text.isNotEmpty()) {
+                    val stepY = (textPaint.textSize * 4.2f).coerceAtLeast(120f)
+                    var y = -h * 0.20f
+                    while (y < h * 1.20f) {
+                        canvas.drawText(text, w / 2f, y, textPaint)
+                        y += stepY
+                    }
+                }
+                canvas.restore()
+            }
+            com.papersnap.studio.core.WatermarkPosition.CENTER -> {
+                if (hasLogo) drawLogoAt(w / 2f, h / 2f, min(w, h) * 0.36f, angleDeg)
+                if (text.isNotEmpty()) {
+                    canvas.save()
+                    canvas.rotate(angleDeg, w / 2f, h / 2f)
+                    canvas.drawText(text, w / 2f, h / 2f + if (hasLogo) min(w, h) * 0.22f else 0f, textPaint)
+                    canvas.restore()
+                }
+            }
+            com.papersnap.studio.core.WatermarkPosition.TOP_RIGHT,
+            com.papersnap.studio.core.WatermarkPosition.BOTTOM_RIGHT -> {
+                val smallSize = min(w, h) * 0.16f
+                val cx = w - smallSize * 0.72f - w * 0.04f
+                val cy = if (position == com.papersnap.studio.core.WatermarkPosition.TOP_RIGHT) {
+                    smallSize * 0.72f + h * 0.04f
+                } else {
+                    h - smallSize * 0.72f - h * 0.04f
+                }
+                textPaint.textSize = (min(w, h) * 0.036f).coerceIn(14f, 44f)
+                if (hasLogo) drawLogoAt(cx, cy, smallSize, 0f)
+                if (text.isNotEmpty()) canvas.drawText(text, cx, cy + if (hasLogo) smallSize * 0.65f else 0f, textPaint)
+            }
+        }
     }
 
     private fun pixelateRegion(target: Bitmap, leftPx: Int, topPx: Int, rightPx: Int, bottomPx: Int) {

@@ -12,8 +12,8 @@ android {
         applicationId = "com.papersnap.studio"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.1.1"
+        versionCode = 4
+        versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -134,8 +134,9 @@ dependencies {
     "fullImplementation"("com.google.mlkit:text-recognition-chinese:16.0.1")
     "fullImplementation"("com.google.mlkit:text-recognition-japanese:16.0.1")
     "fullImplementation"("com.google.mlkit:text-recognition-korean:16.0.1")
-    // Bundled on-device QR & Barcode scanner
+    // Bundled on-device QR & Barcode scanner + offline QR code generator
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    implementation("com.google.zxing:core:3.5.3")
     // Offline password-protected PDF unlocking across Android 7-15 (API 24-35)
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
 

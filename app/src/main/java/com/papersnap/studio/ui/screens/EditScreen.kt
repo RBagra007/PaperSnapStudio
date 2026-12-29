@@ -130,6 +130,11 @@ fun EditScreen(
     onTextChange: (String) -> Unit,
     onCopyText: () -> Unit,
     onOpenExport: () -> Unit = {},
+    onBookmarkTitleChange: (String) -> Unit = {},
+    onRemoveFingers: () -> Unit = {},
+    onDewarpBook: () -> Unit = {},
+    onOpenPassportSheet: () -> Unit = {},
+    onOpenBusinessCard: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val page = state.selectedPage
@@ -370,12 +375,21 @@ fun EditScreen(
         Column(modifier = controlsModifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             StudioCard(title = strings.pageSettings, trailing = "PAGE $pageNo") {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text("Page name", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("Page name", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
                     OutlinedTextField(
                         value = page.name,
                         onValueChange = onNameChange,
                         singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = textFieldColors()
+                    )
+                    OutlinedTextField(
+                        value = page.bookmarkTitle,
+                        onValueChange = onBookmarkTitleChange,
+                        singleLine = true,
+                        label = { Text("PDF bookmark title (optional)", fontSize = 11.sp) },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
                         colors = textFieldColors()
@@ -481,6 +495,14 @@ fun EditScreen(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     EditToolButton(Icons.AutoMirrored.Rounded.MenuBook, strings.bookSplit, onSplitBook, Modifier.weight(1f))
                     EditToolButton(Icons.AutoMirrored.Rounded.ReceiptLong, strings.extractReceipt, onExtractReceipt, Modifier.weight(1f))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EditToolButton(Icons.Rounded.AutoFixHigh, "Remove Fingers", onRemoveFingers, Modifier.weight(1f))
+                    EditToolButton(Icons.AutoMirrored.Rounded.MenuBook, "Dewarp Book", onDewarpBook, Modifier.weight(1f))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EditToolButton(Icons.Rounded.PictureAsPdf, "Passport Sheet", onOpenPassportSheet, Modifier.weight(1f))
+                    EditToolButton(Icons.Rounded.DocumentScanner, "Card Contact", onOpenBusinessCard, Modifier.weight(1f))
                 }
 
                 if (page.originalFileName != null && page.cropApplied) {

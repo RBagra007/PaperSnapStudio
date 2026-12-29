@@ -39,7 +39,8 @@ data class SavedDocument(
     val isLocked: Boolean = false,
     val tags: List<String> = emptyList(),
     val deletedAtMillis: Long? = null,
-    val expiryDateMillis: Long? = null
+    val expiryDateMillis: Long? = null,
+    val voiceMemoFileName: String? = null
 ) {
     val pageCount: Int get() = pages.size
     val hasOcrText: Boolean get() = pages.any { it.text.isNotBlank() }
@@ -150,6 +151,11 @@ object DocumentLibraryCodec {
                 } else {
                     null
                 }
+                val voiceMemoFileName = if (obj.has("voiceMemoFileName") && !obj.isNull("voiceMemoFileName")) {
+                    obj.optString("voiceMemoFileName").takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
                 val tagsArr = obj.optJSONArray("tags")
                 val tags = if (tagsArr != null) {
                     buildList {
@@ -179,7 +185,8 @@ object DocumentLibraryCodec {
                         isLocked = obj.optBoolean("isLocked", false),
                         tags = tags,
                         deletedAtMillis = deletedAt,
-                        expiryDateMillis = expiryAt
+                        expiryDateMillis = expiryAt,
+                        voiceMemoFileName = voiceMemoFileName
                     )
                 )
             }
@@ -227,7 +234,8 @@ object DocumentLibraryCodec {
                     originalFileName = origName,
                     cropApplied = o.optBoolean("cropApplied", origName != null),
                     annotations = MarkupCodec.decodeAnnotations(o.optJSONArray("annotations")),
-                    pageHash = o.optString("pageHash", "")
+                    pageHash = o.optString("pageHash", ""),
+                    bookmarkTitle = o.optString("bookmarkTitle", "")
                 )
             )
         }
@@ -349,6 +357,12 @@ object DocumentLibraryCodec {
         put("backupFileNameTemplate", settings.backupFileNameTemplate)
         put("autoBackupEnabled", settings.autoBackupEnabled)
         put("autoBackupDays", settings.autoBackupDays)
+        put("smartAutoClassify", settings.smartAutoClassify)
+        put("formFullName", settings.formFullName)
+        put("formPhone", settings.formPhone)
+        put("formEmail", settings.formEmail)
+        put("formAddress", settings.formAddress)
+        put("formGstin", settings.formGstin)
     }.toString()
 
     fun decodeSettings(jsonText: String): AppSettings = runCatching {
@@ -414,7 +428,13 @@ object DocumentLibraryCodec {
             backupFileNameTemplate = o.optString("backupFileNameTemplate", BackupFileNaming.DEFAULT_TEMPLATE)
                 .ifBlank { BackupFileNaming.DEFAULT_TEMPLATE },
             autoBackupEnabled = o.optBoolean("autoBackupEnabled", false),
-            autoBackupDays = o.optInt("autoBackupDays", 7).coerceIn(1, 365)
+            autoBackupDays = o.optInt("autoBackupDays", 7).coerceIn(1, 365),
+            smartAutoClassify = o.optBoolean("smartAutoClassify", true),
+            formFullName = o.optString("formFullName", ""),
+            formPhone = o.optString("formPhone", ""),
+            formEmail = o.optString("formEmail", ""),
+            formAddress = o.optString("formAddress", ""),
+            formGstin = o.optString("formGstin", "")
         )
     }.getOrElse { AppSettings() }
 
@@ -458,6 +478,7 @@ object DocumentLibraryCodec {
         put("tags", JSONArray().apply { doc.tags.forEach { put(it) } })
         put("deletedAtMillis", doc.deletedAtMillis ?: JSONObject.NULL)
         put("expiryDateMillis", doc.expiryDateMillis ?: JSONObject.NULL)
+        put("voiceMemoFileName", doc.voiceMemoFileName ?: JSONObject.NULL)
         put("pdfSettings", encodePdfSettings(doc.pdfSettings))
         put("pages", encodePages(doc.pages))
     }
@@ -485,6 +506,7 @@ object DocumentLibraryCodec {
                     put("cropApplied", p.cropApplied)
                     put("annotations", MarkupCodec.encodeAnnotations(p.annotations))
                     put("pageHash", p.pageHash)
+                    put("bookmarkTitle", p.bookmarkTitle)
                 }
             )
         }
@@ -504,6 +526,11 @@ object DocumentLibraryCodec {
         put("footerText", s.footerText)
         put("watermarkText", s.watermarkText)
         put("addDateStamp", s.addDateStamp)
+        put("watermarkSignatureId", s.watermarkSignatureId ?: JSONObject.NULL)
+        put("watermarkPosition", s.watermarkPosition.wireValue)
+        put("watermarkOpacity", s.watermarkOpacity.toDouble())
+        put("watermarkAngleDeg", s.watermarkAngleDeg.toDouble())
+        put("addBookmarks", s.addBookmarks)
     }
 
     private fun decodePdfSettings(obj: JSONObject?): PdfExportSettings {
@@ -511,6 +538,11 @@ object DocumentLibraryCodec {
         val sizeWire = obj.optString("paperSize", PaperSize.A4.wireValue)
         val orientWire = obj.optString("orientation", PageOrientation.AUTO.wireValue)
         val marginPts = obj.optDouble("margin", PageMargin.NORMAL.points)
+        val wmSigId = if (obj.has("watermarkSignatureId") && !obj.isNull("watermarkSignatureId")) {
+            obj.optString("watermarkSignatureId").takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
         return PdfExportSettings(
             fileName = obj.optString("fileName", "papersnap-scan").ifBlank { "papersnap-scan" },
             paperSize = PaperSize.entries.firstOrNull { it.wireValue == sizeWire } ?: PaperSize.A4,
@@ -524,7 +556,12 @@ object DocumentLibraryCodec {
             headerText = obj.optString("headerText", ""),
             footerText = obj.optString("footerText", ""),
             watermarkText = obj.optString("watermarkText", ""),
-            addDateStamp = obj.optBoolean("addDateStamp", false)
+            addDateStamp = obj.optBoolean("addDateStamp", false),
+            watermarkSignatureId = wmSigId,
+            watermarkPosition = WatermarkPosition.fromWire(obj.optString("watermarkPosition", "diagonal")),
+            watermarkOpacity = obj.optDouble("watermarkOpacity", 0.25).toFloat().coerceIn(0.06f, 0.85f),
+            watermarkAngleDeg = obj.optDouble("watermarkAngleDeg", -32.0).toFloat().coerceIn(-90f, 90f),
+            addBookmarks = obj.optBoolean("addBookmarks", true)
         )
     }
 }

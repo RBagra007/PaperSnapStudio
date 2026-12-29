@@ -102,6 +102,11 @@ fun SettingsDialog(
     onPickDefaultSaveFolder: () -> Unit = {},
     onRequestEncryptedBackup: () -> Unit = {},
     onRequestRestoreBackup: () -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
+    updateCheckStatus: String = "",
+    updateChecking: Boolean = false,
+    updateReleaseUrl: String? = null,
+    onOpenUpdateUrl: (String) -> Unit = {},
     onOpenAbout: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -805,6 +810,72 @@ fun SettingsDialog(
                                     Text("Apply to active", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.BrandGreen)
                                 }
                             }
+                            SettingsSwitchRow(
+                                title = "Smart auto-classify after OCR",
+                                subtitle = "Auto-suggest folders, tags, and Vault lock for bills, IDs & receipts.",
+                                checked = settings.smartAutoClassify,
+                                onCheckedChange = { onSettingsChange(settings.copy(smartAutoClassify = it)) }
+                            )
+                        }
+                    }
+
+                    // Quick Form Filler Profile (used in Markup Studio)
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = PaperSnapColors.CardAlt,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Quick Form Filler Profile", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                            Text("Stamp saved details onto scanned forms with 1 tap inside Markup Studio.", fontSize = 11.sp, color = PaperSnapColors.InkMuted)
+                            OutlinedTextField(
+                                value = settings.formFullName,
+                                onValueChange = { onSettingsChange(settings.copy(formFullName = it.take(80))) },
+                                label = { Text("Full Name", fontSize = 11.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(9.dp),
+                                colors = textFieldColors()
+                            )
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = settings.formPhone,
+                                    onValueChange = { onSettingsChange(settings.copy(formPhone = it.take(24))) },
+                                    label = { Text("Phone", fontSize = 11.sp) },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(9.dp),
+                                    colors = textFieldColors()
+                                )
+                                OutlinedTextField(
+                                    value = settings.formGstin,
+                                    onValueChange = { onSettingsChange(settings.copy(formGstin = it.take(24))) },
+                                    label = { Text("GSTIN (optional)", fontSize = 11.sp) },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(9.dp),
+                                    colors = textFieldColors()
+                                )
+                            }
+                            OutlinedTextField(
+                                value = settings.formEmail,
+                                onValueChange = { onSettingsChange(settings.copy(formEmail = it.take(80))) },
+                                label = { Text("Email", fontSize = 11.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(9.dp),
+                                colors = textFieldColors()
+                            )
+                            OutlinedTextField(
+                                value = settings.formAddress,
+                                onValueChange = { onSettingsChange(settings.copy(formAddress = it.take(160))) },
+                                label = { Text("Address", fontSize = 11.sp) },
+                                maxLines = 2,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(9.dp),
+                                colors = textFieldColors()
+                            )
                         }
                     }
 
@@ -892,6 +963,49 @@ fun SettingsDialog(
                                             Text("Delete", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.DangerRed)
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    // Manual GitHub Releases Update Checker
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = PaperSnapColors.CardAlt,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("App Updates (GitHub)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                                    Text(
+                                        updateCheckStatus.ifBlank { "Checks GitHub Releases only when you tap below." },
+                                        fontSize = 11.sp,
+                                        color = PaperSnapColors.InkMuted
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onCheckForUpdates,
+                                    enabled = !updateChecking,
+                                    shape = RoundedCornerShape(9.dp),
+                                    border = BorderStroke(1.dp, PaperSnapColors.BrandGreen.copy(alpha = 0.5f))
+                                ) {
+                                    Text(
+                                        if (updateChecking) "Checking…" else "Check",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PaperSnapColors.BrandGreen
+                                    )
+                                }
+                            }
+                            updateReleaseUrl?.let { url ->
+                                TextButton(onClick = { onOpenUpdateUrl(url) }) {
+                                    Text("Download latest release on GitHub →", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.BrandGreen)
                                 }
                             }
                         }

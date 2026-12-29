@@ -42,22 +42,29 @@ Native offline-first Android document scanner and PDF studio built with **Kotlin
 - **Constant-Memory Streaming I/O**: Temp-file streaming PDF generation (`generateToStream` + chunked RC4 `StreamEncryptor`) and chunked `PSB2` AES-256-GCM backup/restore — no full archive or multi-page JPEG list buffered in RAM.
 - **Lower Runtime Heap**: `RGB_565` opaque thumbnails, byte-sized `signatureBitmapCache`, `android:largeHeap="true"` removed, debounced `saveLibrary` with `onStop()` flush, and zero-churn `QuadDetectionWorkspace` in CameraX analysis.
 
+## What's New in `v1.2.0`
+
+- **Custom Adaptive, Monochrome & Legacy App Icon** across `mdpi`–`xxxhdpi`.
+- **Smart Document Tools**: Visiting Card contact parser + `.vcf`/Contacts insert, 300 DPI Passport/Visa Photo sheet builder, A4 Proof Collage (`2/3/4-up`), Border Finger Removal & Book Curve Dewarp, Paper-color Magic Eraser, and Duplicate Page detector.
+- **PDF & Export Upgrades**: External PDF Size Compressor (`100KB`–`1MB`), Logo/Tiled/Opacity/Angle Watermarks, ISO 32000-1 PDF `/Outlines` Bookmarks, embedded PDF text extraction (`PDFTextStripper`), and `.txt` / `.md` exports (10 formats total).
+- **Productivity & Finance**: Offline QR Code Generator (`Text`, `URL`, `Wi-Fi`, `UPI Pay`, `vCard`), Smart Auto-Classify after OCR, Quick Form Filler Profile & 1-tap stamps, Offline OCR Diff Viewer, Expense & GST Analytics Dashboard + CSV export, Per-Document AAC Voice Memos (backed up in `PSB2`), Android Quick Settings Tile (`PaperSnap Scan`), and manual GitHub Releases update checker.
+
 ## Build & Test
 
 ```bash
 gradle testFullDebugUnitTest testLiteDebugUnitTest assembleLiteRelease assembleFullRelease --no-daemon --max-workers=2
 ```
 
-Unit tests: **69 tests** per flavor across 8 JVM test suites (`app/src/test/java/com/papersnap/studio/core/`).
+Unit tests: **81 tests** per flavor across 9 JVM test suites (`app/src/test/java/com/papersnap/studio/core/`).
 
 Optional release signing environment variables: `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` (falls back to debug keystore when unset).
 
 R8 minified ABI-split APKs:
-- `app/build/outputs/apk/lite/release/`: `app-lite-arm64-v8a-release.apk` (27M), `app-lite-armeabi-v7a-release.apk` (22M), `app-lite-universal-release.apk` (71M)
-- `app/build/outputs/apk/full/release/`: `app-full-arm64-v8a-release.apk` (29M), `app-full-armeabi-v7a-release.apk` (23M), `app-full-universal-release.apk` (72M)
+- `app/build/outputs/apk/lite/release/`: `app-lite-arm64-v8a-release.apk`, `app-lite-armeabi-v7a-release.apk`, `app-lite-universal-release.apk`
+- `app/build/outputs/apk/full/release/`: `app-full-arm64-v8a-release.apk`, `app-full-armeabi-v7a-release.apk`, `app-full-universal-release.apk`
 
 ## Developer
 
 Made by **Raman Mehta** · `mehta.raman1991@gmail.com`
 
-Package name: `com.papersnap.studio` (`minSdk = 24`, `targetSdk = 35`, `versionName = 1.1.1`, `versionCode = 3`)
+Package name: `com.papersnap.studio` (`minSdk = 24`, `targetSdk = 35`, `versionName = 1.2.0`, `versionCode = 4`)

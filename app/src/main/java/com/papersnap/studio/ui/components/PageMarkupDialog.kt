@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.papersnap.studio.core.AnnotationType
+import com.papersnap.studio.core.AppSettings
 import com.papersnap.studio.core.NormPoint
 import com.papersnap.studio.core.PageAnnotation
 import com.papersnap.studio.core.SavedSignature
@@ -120,6 +121,7 @@ fun PageMarkupDialog(
     defaultStampId: String? = null,
     pendingUploadedSignatureBitmap: Bitmap? = null,
     pendingUploadSignatureKind: SignatureKind = SignatureKind.SIGNATURE,
+    appSettings: AppSettings? = null,
     onPickSignatureImage: (SignatureKind) -> Unit = {},
     onProcessSignatureImage: suspend (source: Bitmap, sensitivity: Int, inkColorArgb: Long?) -> Bitmap? = { _, _, _ -> null },
     onSaveUploadedSignature: (cleanedBitmap: Bitmap, name: String, details: String, kind: SignatureKind, onSavedId: (String) -> Unit) -> Unit = { _, _, _, _, _ -> },
@@ -133,6 +135,7 @@ fun PageMarkupDialog(
     val view = LocalView.current
     var activeTool by remember { mutableStateOf(AnnotationType.PEN) }
     var activeColor by remember { mutableLongStateOf(0xFF0F2C59L) }
+    var eraserColor by remember { mutableLongStateOf(0xFFFFFFFFL) }
     val annotations = remember { mutableStateListOf<PageAnnotation>().apply { addAll(initialAnnotations) } }
     val redoStack = remember { mutableStateListOf<PageAnnotation>() }
 
@@ -170,6 +173,7 @@ fun PageMarkupDialog(
 
     val latestTool by rememberUpdatedState(activeTool)
     val latestColor by rememberUpdatedState(activeColor)
+    val latestEraserColor by rememberUpdatedState(eraserColor)
     val latestSigId by rememberUpdatedState(activeSignatureId)
     val latestStampImgId by rememberUpdatedState(activeStampImageId)
     val latestStampText by rememberUpdatedState(stampTextDraft)
@@ -339,7 +343,7 @@ fun PageMarkupDialog(
                                                     PageAnnotation(
                                                         id = UUID.randomUUID().toString(),
                                                         type = latestTool,
-                                                        colorArgb = latestColor,
+                                                        colorArgb = if (latestTool == AnnotationType.ERASER) latestEraserColor else latestColor,
                                                         strokeWidthNorm = when (latestTool) {
                                                             AnnotationType.HIGHLIGHT -> 0.036f
                                                             AnnotationType.ERASER -> 0.032f
@@ -470,7 +474,12 @@ fun PageMarkupDialog(
                                 for (i in 1 until ann.points.size) {
                                     reusablePath.lineTo(ann.points[i].x * w, ann.points[i].y * h)
                                 }
-                                val col = if (ann.type == AnnotationType.ERASER) Color.White else Color(ann.colorArgb).copy(alpha = ann.alpha)
+                                val col = if (ann.type == AnnotationType.ERASER) {
+                                    val c = ann.colorArgb.toInt()
+                                    if ((c ushr 24) == 0 || c == 0xFF102B27.toInt()) Color.White else Color(ann.colorArgb)
+                                } else {
+                                    Color(ann.colorArgb).copy(alpha = ann.alpha)
+                                }
                                 drawPath(
                                     path = reusablePath,
                                     color = col,
@@ -546,7 +555,7 @@ fun PageMarkupDialog(
                             else -> 0.007f
                         }
                         val col = when (activeTool) {
-                            AnnotationType.ERASER -> Color.White
+                            AnnotationType.ERASER -> Color(eraserColor)
                             AnnotationType.HIGHLIGHT -> Color(activeColor).copy(alpha = 0.34f)
                             else -> Color(activeColor)
                         }
@@ -696,6 +705,105 @@ fun PageMarkupDialog(
                                             .padding(1.dp)
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+
+                if (activeTool == AnnotationType.ERASER) {
+                    val paperSwatches = listOf(
+                        0xFFFFFFFFL to "White",
+                        0xFFFFF8E1L to "Cream",
+                        0xFFECEFF1L to "Gray"
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Paper color:", fontSize = 11.sp, color = Color(0xFF8BEBC6), fontWeight = FontWeight.SemiBold)
+                        paperSwatches.forEach { (hex, label) ->
+                            val selected = eraserColor == hex
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { eraserColor = hex },
+                                color = if (selected) Color(0xFF1F9A7B) else Color(0xFF173D36),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, if (selected) Color(0xFF27D99A) else Color(0xFF285950))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(hex))
+                                    )
+                                    Text(label, fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Quick Form Filler row (1-tap tick, cross, date, and saved profile fields)
+                val todayStamp = remember { SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date()) }
+                val quickStamps = remember(appSettings, todayStamp) {
+                    buildList {
+                        add("✓" to "✓")
+                        add("✗" to "✗")
+                        add("Date" to todayStamp)
+                        appSettings?.formFullName?.trim()?.takeIf { it.isNotEmpty() }?.let { add("Name" to it) }
+                        appSettings?.formPhone?.trim()?.takeIf { it.isNotEmpty() }?.let { add("Phone" to it) }
+                        appSettings?.formEmail?.trim()?.takeIf { it.isNotEmpty() }?.let { add("Email" to it) }
+                        appSettings?.formAddress?.trim()?.takeIf { it.isNotEmpty() }?.let { add("Address" to it) }
+                        appSettings?.formGstin?.trim()?.takeIf { it.isNotEmpty() }?.let { add("GSTIN" to it) }
+                    }
+                }
+                if (activeTool == AnnotationType.TEXT_STAMP || activeTool == AnnotationType.PEN) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Fill:", fontSize = 10.5.sp, color = Color(0xFF8BEBC6), fontWeight = FontWeight.SemiBold)
+                        quickStamps.forEach { (chipLabel, value) ->
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .clickable {
+                                        val isSymbol = value.length == 1
+                                        val bw = if (isSymbol) 0.08f else 0.34f
+                                        val bh = if (isSymbol) 0.06f else 0.06f
+                                        annotations.add(
+                                            PageAnnotation(
+                                                id = UUID.randomUUID().toString(),
+                                                type = AnnotationType.TEXT_STAMP,
+                                                colorArgb = activeColor,
+                                                left = 0.33f,
+                                                top = (0.20f + (annotations.size % 6) * 0.09f).coerceAtMost(0.86f),
+                                                right = (0.33f + bw).coerceAtMost(0.96f),
+                                                bottom = (0.20f + (annotations.size % 6) * 0.09f + bh).coerceAtMost(0.96f),
+                                                text = value
+                                            )
+                                        )
+                                        redoStack.clear()
+                                    },
+                                color = Color(0xFF173D36),
+                                shape = RoundedCornerShape(7.dp),
+                                border = BorderStroke(1.dp, Color(0xFF285950))
+                            ) {
+                                Text(
+                                    chipLabel,
+                                    fontSize = 10.5.sp,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
                             }
                         }
                     }

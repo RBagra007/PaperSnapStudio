@@ -209,11 +209,51 @@ object PdfGenerator {
             sheetIds.add(pageId)
         }
 
-        putAscii(1, "<< /Type /Catalog /Pages 2 0 R >>")
+        val encryptCtx = userPassword?.takeIf { it.isNotEmpty() }?.let { PdfEncryption.createContext(it) }
+        val bookmarkEntries = if (settings.addBookmarks) {
+            val hasCustom = batches.any { batch -> batch.any { it.bookmarkTitle.isNotBlank() } }
+            if (hasCustom || totalSheets >= 2) {
+                batches.mapIndexed { idx, batch ->
+                    val raw = batch.firstOrNull { it.bookmarkTitle.isNotBlank() }?.bookmarkTitle
+                        ?.trim()
+                        ?.ifBlank { null }
+                        ?: "Page ${idx + 1}"
+                    sheetIds[idx] to raw.take(80)
+                }
+            } else {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
+
+        val outlinesRootId = if (bookmarkEntries.isNotEmpty()) {
+            val rootId = nextId++
+            val itemIds = bookmarkEntries.map { nextId++ }
+            putAscii(
+                rootId,
+                "<< /Type /Outlines /First ${itemIds.first()} 0 R /Last ${itemIds.last()} 0 R /Count ${itemIds.size} >>"
+            )
+            bookmarkEntries.forEachIndexed { idx, (targetPageId, title) ->
+                val itemId = itemIds[idx]
+                val titleToken = formatPdfTitle(title, encryptCtx, itemId)
+                val prevPart = if (idx > 0) " /Prev ${itemIds[idx - 1]} 0 R" else ""
+                val nextPart = if (idx < itemIds.lastIndex) " /Next ${itemIds[idx + 1]} 0 R" else ""
+                putAscii(
+                    itemId,
+                    "<< /Title $titleToken /Parent $rootId 0 R /Dest [$targetPageId 0 R /Fit]$prevPart$nextPart >>"
+                )
+            }
+            rootId
+        } else {
+            null
+        }
+
+        val catalogOutlinesPart = if (outlinesRootId != null) " /Outlines $outlinesRootId 0 R /PageMode /UseOutlines" else ""
+        putAscii(1, "<< /Type /Catalog /Pages 2 0 R$catalogOutlinesPart >>")
         putAscii(2, "<< /Type /Pages /Count ${sheetIds.size} /Kids [${sheetIds.joinToString(" ") { "$it 0 R" }}] >>")
         putAscii(3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
 
-        val encryptCtx = userPassword?.takeIf { it.isNotEmpty() }?.let { PdfEncryption.createContext(it) }
         val encryptId = if (encryptCtx != null) {
             val id = nextId++
             putAscii(id, encryptCtx.encryptDict)
@@ -311,6 +351,23 @@ object PdfGenerator {
             val pId = nextPlannedId++
             SheetPlan(batch, imgIds, cId, pId)
         }
+        val streamBookmarks = if (settings.addBookmarks) {
+            val hasCustom = plans.any { p -> p.batch.any { it.bookmarkTitle.isNotBlank() } }
+            if (hasCustom || totalSheets >= 2) {
+                plans.mapIndexed { idx, plan ->
+                    val raw = plan.batch.firstOrNull { it.bookmarkTitle.isNotBlank() }?.bookmarkTitle
+                        ?.trim()
+                        ?.ifBlank { null }
+                        ?: "Page ${idx + 1}"
+                    Triple(nextPlannedId++, plan.pageId, raw.take(80))
+                }
+            } else {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
+        val outlinesRootId = if (streamBookmarks.isNotEmpty()) nextPlannedId++ else null
         val totalObjects = nextPlannedId - 1
         val offsets = LongArray(totalObjects + 1)
 
@@ -342,7 +399,8 @@ object PdfGenerator {
         writeAscii("%PDF-1.4\n")
         writeRaw(BINARY_COMMENT)
 
-        writePlainObject(1, "<< /Type /Catalog /Pages 2 0 R >>")
+        val catalogOutlines = if (outlinesRootId != null) " /Outlines $outlinesRootId 0 R /PageMode /UseOutlines" else ""
+        writePlainObject(1, "<< /Type /Catalog /Pages 2 0 R$catalogOutlines >>")
         writePlainObject(
             2,
             "<< /Type /Pages /Count ${plans.size} /Kids [${plans.joinToString(" ") { "${it.pageId} 0 R" }}] >>"
@@ -350,6 +408,21 @@ object PdfGenerator {
         writePlainObject(3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
         if (encryptCtx != null && encryptId != null) {
             writePlainObject(encryptId, encryptCtx.encryptDict)
+        }
+        if (outlinesRootId != null && streamBookmarks.isNotEmpty()) {
+            streamBookmarks.forEachIndexed { idx, (itemId, targetPageId, title) ->
+                val titleToken = formatPdfTitle(title, encryptCtx, itemId)
+                val prevPart = if (idx > 0) " /Prev ${streamBookmarks[idx - 1].first} 0 R" else ""
+                val nextPart = if (idx < streamBookmarks.lastIndex) " /Next ${streamBookmarks[idx + 1].first} 0 R" else ""
+                writePlainObject(
+                    itemId,
+                    "<< /Title $titleToken /Parent $outlinesRootId 0 R /Dest [$targetPageId 0 R /Fit]$prevPart$nextPart >>"
+                )
+            }
+            writePlainObject(
+                outlinesRootId,
+                "<< /Type /Outlines /First ${streamBookmarks.first().first} 0 R /Last ${streamBookmarks.last().first} 0 R /Count ${streamBookmarks.size} >>"
+            )
         }
 
         val inBuf = ByteArray(32 * 1024)
@@ -552,6 +625,16 @@ object PdfGenerator {
                 }
                 contentBuilder.append("0 Tr ET\n")
             }
+        }
+    }
+
+    private fun formatPdfTitle(title: String, encryptCtx: PdfEncryption.EncryptContext?, objectId: Int): String {
+        val asciiSafe = title.map { if (it.code in 0x20..0x7E) it else ' ' }.joinToString("").trim().ifEmpty { "Page" }
+        return if (encryptCtx != null) {
+            val encrypted = PdfEncryption.encryptObjectData(encryptCtx, objectId, asciiSafe.toByteArray(Charsets.ISO_8859_1))
+            "<${SecurityLock.bytesToHex(encrypted).uppercase()}>"
+        } else {
+            "(${escapePdfLiteral(asciiSafe)})"
         }
     }
 

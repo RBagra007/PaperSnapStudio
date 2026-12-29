@@ -65,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.papersnap.studio.core.DocumentPage
+import com.papersnap.studio.core.DuplicatePageDetector
 import com.papersnap.studio.core.GeometryProcessor
 import com.papersnap.studio.data.PageRepository
 import com.papersnap.studio.ui.PaperSnapUiState
@@ -100,6 +101,13 @@ fun PagesScreen(
     onBulkDeleteSelected: (Set<Long>) -> Unit = {},
     onSaveProject: () -> Unit,
     onClearAll: () -> Unit,
+    onRemoveDuplicatePages: (Set<Long>) -> Unit = {},
+    onToggleRecordVoiceMemo: () -> Unit = {},
+    onTogglePlayVoiceMemo: () -> Unit = {},
+    onDeleteVoiceMemo: () -> Unit = {},
+    onOpenCollageDialog: () -> Unit = {},
+    onOpenDiffDialog: () -> Unit = {},
+    onOpenExpenseDashboard: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
@@ -330,6 +338,152 @@ fun PagesScreen(
                             modifier = Modifier.size(16.dp)
                         )
                     }
+                }
+            }
+        }
+
+        // Compact Voice Memo & Tools strip for active document
+        if (state.activeDocument != null) {
+            val hasMemo = !state.activeDocument?.voiceMemoFileName.isNullOrBlank()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable(onClick = onToggleRecordVoiceMemo),
+                    color = if (state.isRecordingVoiceMemo) PaperSnapColors.DangerBg else PaperSnapColors.CardWhite,
+                    shape = RoundedCornerShape(9.dp),
+                    border = BorderStroke(1.dp, if (state.isRecordingVoiceMemo) PaperSnapColors.DangerRed else PaperSnapColors.LineHairline)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (state.isRecordingVoiceMemo) "■ Stop Rec" else "● Voice Memo",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (state.isRecordingVoiceMemo) PaperSnapColors.DangerRed else PaperSnapColors.InkPrimary
+                        )
+                    }
+                }
+                if (hasMemo && !state.isRecordingVoiceMemo) {
+                    Surface(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable(onClick = onTogglePlayVoiceMemo),
+                        color = PaperSnapColors.MintSoft,
+                        shape = RoundedCornerShape(9.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.BrandGreen)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                            Text(
+                                text = if (state.isPlayingVoiceMemo) "■ Stop" else "▶ Play Memo",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PaperSnapColors.MintInk
+                            )
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable(onClick = onDeleteVoiceMemo),
+                        color = PaperSnapColors.CardWhite,
+                        shape = RoundedCornerShape(9.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 9.dp)) {
+                            Text("Del Memo", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.DangerRed)
+                        }
+                    }
+                }
+                if (state.pages.size >= 2) {
+                    Surface(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable(onClick = onOpenCollageDialog),
+                        color = PaperSnapColors.CardWhite,
+                        shape = RoundedCornerShape(9.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                            Text("A4 Collage", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                        }
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable(onClick = onOpenDiffDialog),
+                    color = PaperSnapColors.CardWhite,
+                    shape = RoundedCornerShape(9.dp),
+                    border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                        Text("Diff", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable(onClick = onOpenExpenseDashboard),
+                    color = PaperSnapColors.CardWhite,
+                    shape = RoundedCornerShape(9.dp),
+                    border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                        Text("Expenses", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                    }
+                }
+            }
+        }
+
+        // Duplicate Page Warning Banner
+        val duplicatePairs = remember(state.pages) { DuplicatePageDetector.findDuplicates(state.pages) }
+        if (duplicatePairs.isNotEmpty()) {
+            val dupIds = duplicatePairs.map { it.duplicatePageId }.toSet()
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = Color(0xFFFFFBEB),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, Color(0xFFFCD34D))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "${dupIds.size} duplicate page(s) detected in this document",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF92400E),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "Remove",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = PaperSnapColors.DangerRed,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onRemoveDuplicatePages(dupIds) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
                 }
             }
         }

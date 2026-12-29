@@ -116,10 +116,28 @@ jobs:
 
           ## Highlights in ${TAG}
 
-          - **Install Reliability Fix:** Switched from ephemeral per-run CI debug keys (which caused *"App not installed / package conflict"* when upgrading from \`v1.0.0\` → \`v1.1.0\`) to a **persistent release keystore** with **v2 + v3 APK Signature Schemes**, verified via \`apksigner\` and \`zipalign -c -P 16 4\` in CI.
-          - **Auto-Backup & Timestamped Naming:** Scheduled automatic AES-256-GCM (\`PSB2\`) encrypted backups (\`Daily\` / \`Weekly\` / \`Monthly\`) via Android Keystore-wrapped password with customizable timestamped filenames (\`{timestamp}\`, \`{date}\`, \`{time}\`, \`{compact_ts}\`, \`{readable}\`).
-          - **Efficiency Pack & Optimizations:** \`ACTION_VIEW\` ("Open with PaperSnap Studio"), Scan Profiles, Smart Naming Templates, Hold-to-Compare original, Privacy Auto-Detect & 1-Tap Blur Mask, Select/Copy OCR, Search match snippets, Bulk Tag & Bulk OCR, Storage Analyzer, streaming PDF/backup I/O, \`RGB_565\` thumbnails, parallel \`OcrLanguage.AUTO\`, and reusable \`QuadDetectionWorkspace\` buffers.
-          - **Build Verification:** \`testFullDebugUnitTest\` + \`testLiteDebugUnitTest\` (**69 / 69** tests each) + \`assembleLiteRelease\` + \`assembleFullRelease\` passed with Node 24 actions.
+          - **Custom Brand App Icon:** Updated adaptive (\`mipmap-anydpi-v26\`), monochrome (Android 13+ themed icon), and legacy launcher icons across \`mdpi\`–\`xxxhdpi\`.
+          - **New Smart & Productivity Tools (18 Features):**
+            - Visiting / Business Card contact parser + Save to Contacts & \`.vcf\` share
+            - Passport & Visa 300 DPI print sheet composer (\`India/EU\`, \`US Visa\`, \`PAN\`, \`Stamp\`, \`4×6\` / \`A4\`, background tint)
+            - Paper-color Magic Eraser (\`White\`, \`Cream\`, \`Gray\`) inside Markup Studio
+            - Auto border finger removal & curved book-page dewarping (non-destructive backup)
+            - A4 Multi-Document Proof Collage builder (\`2-up\`, \`3-up\`, \`4-up\` grid)
+            - External PDF Size Compressor (\`100KB\`/\`200KB\`/\`500KB\`/\`1MB\`)
+            - Advanced Watermarks (Logo/Stamp image, \`Diagonal\`/\`Center\`/\`Top-Right\`/\`Bottom-Right\`/\`Tiled\`, opacity & angle sliders)
+            - Quick Form Filler Profile (Settings + 1-tap \`✓\`/\`✗\`/Date/Name/Phone/Email/Address/GSTIN stamps)
+            - Offline Document OCR Diff Viewer (LCS line-by-line comparison)
+            - Embedded PDF text extraction on import + \`.txt\` & \`.md\` exports
+            - Offline QR Code Generator (\`Text\`, \`URL\`, \`Wi-Fi\`, \`UPI Pay\`, \`vCard\`, save PNG / stamp)
+            - Smart Auto-Classify after OCR (auto-folder/tag + Vault hint)
+            - Duplicate Page warning banner with 1-tap removal
+            - Expense & GST Analytics Dashboard (monthly chart, GST total, top vendors, CSV export)
+            - Real ISO 32000-1 PDF \`/Outlines\` bookmarks (with RC4-encrypted title support)
+            - Offline AAC Voice Memos attached per document (included in encrypted \`PSB2\` backups)
+            - Android Quick Settings pull-down tile (\`PaperSnap Scan\`)
+            - Manual GitHub Releases update checker in Settings
+          - **Persistent Release Signing:** Signed with the persistent PaperSnap Studio release keystore (\`CN=PaperSnap Studio, O=Raman Mehta\`, **v2 + v3** schemes), verified via \`apksigner\` and \`zipalign -c -P 16 4\` in CI so \`v1.2.0\` installs cleanly in-place over \`v1.1.1\`.
+          - **Build Verification:** \`testFullDebugUnitTest\` + \`testLiteDebugUnitTest\` (**81 / 81** tests each) + \`assembleLiteRelease\` + \`assembleFullRelease\`.
 
           ---
           Made by **Raman Mehta** · \`mehta.raman1991@gmail.com\`

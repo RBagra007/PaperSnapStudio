@@ -333,7 +333,7 @@ private fun formatIcon(format: ExportFormat): ImageVector = when (format) {
     ExportFormat.LOCKED_PDF -> Icons.Rounded.Lock
     ExportFormat.JPEG, ExportFormat.PNG -> Icons.Rounded.Image
     ExportFormat.LONG_IMAGE -> Icons.Rounded.ViewDay
-    ExportFormat.DOCX -> Icons.Rounded.Description
+    ExportFormat.DOCX, ExportFormat.TXT, ExportFormat.MD -> Icons.Rounded.Description
     ExportFormat.XLSX, ExportFormat.CSV -> Icons.Rounded.TableChart
 }
 
@@ -342,5 +342,6 @@ private fun formatTint(format: ExportFormat): Color = when (format) {
     ExportFormat.DOCX -> Color(0xFF1D4ED8)
     ExportFormat.XLSX -> Color(0xFF146B57)
     ExportFormat.CSV -> Color(0xFFB45309)
+    ExportFormat.TXT, ExportFormat.MD -> Color(0xFF0F766E)
     else -> Color(0xFF42564E)
 }

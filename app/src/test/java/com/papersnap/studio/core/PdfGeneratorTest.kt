@@ -39,9 +39,11 @@ class PdfGeneratorTest {
         val startXrefLine = pdfText.substringAfter("startxref\n").substringBefore("\n%%EOF").trim()
         assertEquals(xrefIdx, startXrefLine.toInt())
 
-        val entries = pdfText.substringAfter("0 10\n").substringBefore("trailer\n").trim().lines()
-        for (objId in 1..9) {
-            val offset = entries[objId].substring(0, 10).toInt()
+        val xrefSection = pdfText.substringAfter("xref\n").substringBefore("trailer\n").trim().lines()
+        val objCount = xrefSection.first().substringAfter("0 ").trim().toInt()
+        assertEquals(13, objCount) // 9 core/page objects + 1 Outlines root + 2 bookmark items + free entry 0
+        for (objId in 1 until objCount) {
+            val offset = xrefSection[objId + 1].substring(0, 10).toInt()
             assertEquals("$objId 0 obj\n", pdfText.substring(offset, offset + "$objId 0 obj\n".length))
         }
     }

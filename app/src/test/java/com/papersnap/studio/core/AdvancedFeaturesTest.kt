@@ -255,7 +255,7 @@ class AdvancedFeaturesTest {
 
     @Test
     fun exportFormat_hasValidExtensionsMimeTypesAndMultiFileFlags() {
-        assertEquals(8, ExportFormat.entries.size)
+        assertEquals(10, ExportFormat.entries.size)
         assertEquals(".pdf", ExportFormat.PDF.extensionLabel)
         assertEquals("application/pdf", ExportFormat.LOCKED_PDF.mimeType)
         assertTrue(ExportFormat.JPEG.supportsMultiFile)
@@ -265,6 +265,10 @@ class AdvancedFeaturesTest {
         assertEquals(".docx", ExportFormat.DOCX.extensionLabel)
         assertEquals(".xlsx", ExportFormat.XLSX.extensionLabel)
         assertEquals("text/csv", ExportFormat.CSV.mimeType)
+        assertEquals(".txt", ExportFormat.TXT.extensionLabel)
+        assertEquals("text/plain", ExportFormat.TXT.mimeType)
+        assertEquals(".md", ExportFormat.MD.extensionLabel)
+        assertEquals("text/markdown", ExportFormat.MD.mimeType)
     }
 
     @Test

@@ -148,6 +148,11 @@ fun DocsScreen(
     onBulkTrash: (Set<String>) -> Unit = {},
     onBulkRestore: (Set<String>) -> Unit = {},
     onBulkDeleteForever: (Set<String>) -> Unit = {},
+    onCompressPdf: () -> Unit = {},
+    onOpenQrGenerator: () -> Unit = {},
+    onOpenExpenseDashboard: () -> Unit = {},
+    onOpenDiffDialog: () -> Unit = {},
+    onOpenCollageDialog: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -457,7 +462,12 @@ fun DocsScreen(
                 DocsQuickButton(Icons.Rounded.PictureAsPdf, strings.importPdf, onImportPdf)
                 DocsQuickButton(Icons.AutoMirrored.Rounded.MergeType, strings.mergePdf, onMergePdfFiles)
                 DocsQuickButton(Icons.Rounded.ContentCut, strings.extractPdf, onExtractPdfPages)
+                DocsQuickButton(Icons.Rounded.PictureAsPdf, "Compress", onCompressPdf)
+                DocsQuickButton(Icons.Rounded.QrCodeScanner, "Create QR", onOpenQrGenerator)
+                DocsQuickButton(Icons.Rounded.Description, "Expenses", onOpenExpenseDashboard)
+                DocsQuickButton(Icons.Rounded.GridView, "Collage", onOpenCollageDialog)
                 if (totalDocs >= 2) {
+                    DocsQuickButton(Icons.Rounded.Description, "Compare", onOpenDiffDialog)
                     DocsQuickButton(Icons.AutoMirrored.Rounded.MergeType, strings.merge, onMergeDocs)
                 }
                 DocsQuickButton(Icons.Rounded.Description, strings.sample, onCreateSampleDoc)

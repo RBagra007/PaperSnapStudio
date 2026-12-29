@@ -112,8 +112,11 @@ import com.papersnap.studio.ui.PaperSnapViewModel
 import com.papersnap.studio.ui.StudioTab
 import com.papersnap.studio.ui.components.AboutDialog
 import com.papersnap.studio.ui.components.AppLockOverlay
+import com.papersnap.studio.ui.components.BusinessCardDialog
 import com.papersnap.studio.ui.components.CameraScanMode
 import com.papersnap.studio.ui.components.CropStraightenDialog
+import com.papersnap.studio.ui.components.DocumentDiffDialog
+import com.papersnap.studio.ui.components.ExpenseDashboardDialog
 import com.papersnap.studio.ui.components.ExportActionSheetOverlay
 import com.papersnap.studio.ui.components.ExportSheetMode
 import com.papersnap.studio.ui.components.IdCardPreviewDialog
@@ -121,7 +124,11 @@ import com.papersnap.studio.ui.components.InAppCameraDialog
 import com.papersnap.studio.ui.components.LocalSavedSignatures
 import com.papersnap.studio.ui.components.PageMarkupDialog
 import com.papersnap.studio.ui.components.PaperSnapTopBar
+import com.papersnap.studio.ui.components.PassportPhotoDialog
+import com.papersnap.studio.ui.components.PdfCompressorDialog
 import com.papersnap.studio.ui.components.PdfPageExtractorDialog
+import com.papersnap.studio.ui.components.ProofCollageDialog
+import com.papersnap.studio.ui.components.QrGeneratorDialog
 import com.papersnap.studio.ui.components.QrLogDialog
 import com.papersnap.studio.ui.components.SettingsDialog
 import com.papersnap.studio.ui.components.SignatureStampManagerDialog
@@ -216,6 +223,30 @@ class MainActivity : ComponentActivity() {
             } else {
                 Toast.makeText(this, "Could not open selected PDF", Toast.LENGTH_SHORT).show()
             }
+        }
+    }
+
+    private val compressPdfLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val stream = contentResolver.openInputStream(uri)
+            if (stream != null) {
+                val name = resolveDisplayName(uri) ?: "Selected PDF"
+                viewModel.openPdfCompressor(stream, name)
+            } else {
+                Toast.makeText(this, "Could not open selected PDF", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private val recordAudioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.toggleRecordVoiceMemo()
+        } else {
+            viewModel.showToast("Microphone permission is required to record voice memos")
         }
     }
 
@@ -380,6 +411,10 @@ class MainActivity : ComponentActivity() {
                         onImportPdf = { importPdfLauncher.launch(arrayOf("application/pdf")) },
                         onMergePdfFiles = { mergeExternalPdfsLauncher.launch(arrayOf("application/pdf")) },
                         onExtractPdfPages = { extractPdfLauncher.launch(arrayOf("application/pdf")) },
+                        onCompressPdf = { compressPdfLauncher.launch(arrayOf("application/pdf")) },
+                        onRequestVoiceMemoRecord = ::requestVoiceMemoRecord,
+                        onInsertContact = ::openContactsInsert,
+                        onOpenExternalUrl = ::openExternalUrl,
                         onImportProject = ::launchProjectImport,
                         onSaveProject = ::launchProjectSave,
                         onLaunchEncryptedBackup = { pw ->
@@ -745,6 +780,46 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun requestVoiceMemoRecord() {
+        if (viewModel.uiState.value.isRecordingVoiceMemo) {
+            viewModel.toggleRecordVoiceMemo()
+            return
+        }
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            viewModel.toggleRecordVoiceMemo()
+        } else {
+            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    private fun openContactsInsert(card: com.papersnap.studio.core.ParsedBusinessCard) {
+        val intent = Intent(android.provider.ContactsContract.Intents.Insert.ACTION).apply {
+            type = android.provider.ContactsContract.RawContacts.CONTENT_TYPE
+            if (card.name.isNotBlank()) putExtra(android.provider.ContactsContract.Intents.Insert.NAME, card.name)
+            if (card.company.isNotBlank()) putExtra(android.provider.ContactsContract.Intents.Insert.COMPANY, card.company)
+            if (card.jobTitle.isNotBlank()) putExtra(android.provider.ContactsContract.Intents.Insert.JOB_TITLE, card.jobTitle)
+            card.phones.firstOrNull()?.let { putExtra(android.provider.ContactsContract.Intents.Insert.PHONE, it) }
+            card.phones.getOrNull(1)?.let { putExtra(android.provider.ContactsContract.Intents.Insert.SECONDARY_PHONE, it) }
+            card.emails.firstOrNull()?.let { putExtra(android.provider.ContactsContract.Intents.Insert.EMAIL, it) }
+            if (card.address.isNotBlank()) putExtra(android.provider.ContactsContract.Intents.Insert.POSTAL, card.address)
+            if (card.website.isNotBlank()) putExtra(android.provider.ContactsContract.Intents.Insert.NOTES, "Website: ${card.website}")
+        }
+        runCatching { startActivity(intent) }.onFailure {
+            Toast.makeText(this, "No Contacts app available", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openExternalUrl(url: String) {
+        val parsed = runCatching { Uri.parse(url) }.getOrNull() ?: return
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, parsed)) }.onFailure {
+            Toast.makeText(this, "Could not open link", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     companion object {
         const val ACTION_OPEN_DOC = "com.papersnap.studio.ACTION_OPEN_DOC"
         const val EXTRA_DOC_ID = "extra_doc_id"
@@ -770,6 +845,10 @@ private fun PaperSnapApp(
     onImportPdf: () -> Unit,
     onMergePdfFiles: () -> Unit,
     onExtractPdfPages: () -> Unit,
+    onCompressPdf: () -> Unit,
+    onRequestVoiceMemoRecord: () -> Unit,
+    onInsertContact: (com.papersnap.studio.core.ParsedBusinessCard) -> Unit,
+    onOpenExternalUrl: (String) -> Unit,
     onImportProject: () -> Unit,
     onSaveProject: () -> Unit,
     onLaunchEncryptedBackup: (password: String) -> Unit,
@@ -1057,7 +1136,12 @@ private fun PaperSnapApp(
                                     onBulkToggleVaultLock = viewModel::bulkToggleVaultLock,
                                     onBulkTrash = viewModel::bulkTrashDocuments,
                                     onBulkRestore = viewModel::bulkRestoreDocuments,
-                                    onBulkDeleteForever = viewModel::bulkDeleteDocumentsForever
+                                    onBulkDeleteForever = viewModel::bulkDeleteDocumentsForever,
+                                    onCompressPdf = onCompressPdf,
+                                    onOpenQrGenerator = viewModel::openQrGeneratorDialog,
+                                    onOpenExpenseDashboard = viewModel::openExpenseDashboardDialog,
+                                    onOpenDiffDialog = viewModel::openDiffDialog,
+                                    onOpenCollageDialog = viewModel::openCollageDialog
                                 )
                                 Spacer(modifier = Modifier.height(24.dp))
                             }
@@ -1088,7 +1172,14 @@ private fun PaperSnapApp(
                                         onBulkMoveSelectedToDoc = viewModel::requestBulkMovePagesToDoc,
                                         onBulkDeleteSelected = viewModel::bulkDeletePages,
                                         onSaveProject = onSaveProject,
-                                        onClearAll = viewModel::requestClearAll
+                                        onClearAll = viewModel::requestClearAll,
+                                        onRemoveDuplicatePages = viewModel::removeDuplicatePagesInActiveDoc,
+                                        onToggleRecordVoiceMemo = onRequestVoiceMemoRecord,
+                                        onTogglePlayVoiceMemo = viewModel::togglePlayVoiceMemo,
+                                        onDeleteVoiceMemo = viewModel::deleteVoiceMemo,
+                                        onOpenCollageDialog = viewModel::openCollageDialog,
+                                        onOpenDiffDialog = viewModel::openDiffDialog,
+                                        onOpenExpenseDashboard = viewModel::openExpenseDashboardDialog
                                     )
                                     Spacer(modifier = Modifier.height(24.dp))
                                 }
@@ -1130,11 +1221,17 @@ private fun PaperSnapApp(
                                         onToggleReadAloud = viewModel::toggleReadAloud,
                                         onExtractReceipt = viewModel::extractReceiptFromSelected,
                                         onTextChange = viewModel::updatePageText,
-                                        onCopyText = { viewModel.showToast("Text copied to clipboard") }
+                                        onCopyText = { viewModel.showToast("Text copied to clipboard") },
+                                        onBookmarkTitleChange = viewModel::updatePageBookmarkTitle,
+                                        onRemoveFingers = viewModel::removeFingersOnSelected,
+                                        onDewarpBook = viewModel::dewarpSelectedBookPage,
+                                        onOpenPassportSheet = viewModel::openPassportDialog,
+                                        onOpenBusinessCard = viewModel::openBusinessCardDialog
                                     )
                                     ExportScreen(
                                         state = state,
                                         repository = viewModel.repository,
+                                        savedSignatures = state.savedSignatures,
                                         onToggleExportPage = viewModel::toggleExportPageSelection,
                                         onSelectAllExportPages = viewModel::setExportAllPages,
                                         onClearExportPageSelection = viewModel::setExportNoPages,
@@ -1148,6 +1245,11 @@ private fun PaperSnapApp(
                                         onPagesPerSheetChange = viewModel::updatePagesPerSheet,
                                         onTargetMaxKbChange = viewModel::updateTargetMaxSizeKb,
                                         onWatermarkTextChange = viewModel::updateWatermarkText,
+                                        onWatermarkSignatureChange = viewModel::updateWatermarkSignatureId,
+                                        onWatermarkPositionChange = viewModel::updateWatermarkPosition,
+                                        onWatermarkOpacityChange = viewModel::updateWatermarkOpacity,
+                                        onWatermarkAngleChange = viewModel::updateWatermarkAngleDeg,
+                                        onAddBookmarksChange = viewModel::updateAddBookmarks,
                                         onHeaderChange = viewModel::updateHeaderText,
                                         onFooterChange = viewModel::updateFooterText,
                                         onDateStampChange = viewModel::updateAddDateStamp,
@@ -1159,6 +1261,7 @@ private fun PaperSnapApp(
                                         onExportDocx = viewModel::exportDocxAndShare,
                                         onExportXlsx = viewModel::exportXlsxAndShare,
                                         onExportReceiptCsv = viewModel::exportReceiptsCsvAndShare,
+                                        onExportText = viewModel::exportTxtOrMd,
                                         onPrint = viewModel::printCurrentDocument,
                                         onSharePdf = { state.lastExport?.let { onSharePdfPath(it.absolutePath, it.fileName) } },
                                         onOpenPdf = onOpenPdf,
@@ -1217,7 +1320,12 @@ private fun PaperSnapApp(
                             onExtractReceipt = viewModel::extractReceiptFromSelected,
                             onTextChange = viewModel::updatePageText,
                             onCopyText = { viewModel.showToast("Text copied to clipboard") },
-                            onOpenExport = { viewModel.setTab(StudioTab.EXPORT) }
+                            onOpenExport = { viewModel.setTab(StudioTab.EXPORT) },
+                            onBookmarkTitleChange = viewModel::updatePageBookmarkTitle,
+                            onRemoveFingers = viewModel::removeFingersOnSelected,
+                            onDewarpBook = viewModel::dewarpSelectedBookPage,
+                            onOpenPassportSheet = viewModel::openPassportDialog,
+                            onOpenBusinessCard = viewModel::openBusinessCardDialog
                         )
                     }
                 } else {
@@ -1276,7 +1384,12 @@ private fun PaperSnapApp(
                                 onBulkToggleVaultLock = viewModel::bulkToggleVaultLock,
                                 onBulkTrash = viewModel::bulkTrashDocuments,
                                 onBulkRestore = viewModel::bulkRestoreDocuments,
-                                onBulkDeleteForever = viewModel::bulkDeleteDocumentsForever
+                                onBulkDeleteForever = viewModel::bulkDeleteDocumentsForever,
+                                onCompressPdf = onCompressPdf,
+                                onOpenQrGenerator = viewModel::openQrGeneratorDialog,
+                                onOpenExpenseDashboard = viewModel::openExpenseDashboardDialog,
+                                onOpenDiffDialog = viewModel::openDiffDialog,
+                                onOpenCollageDialog = viewModel::openCollageDialog
                             )
 
                             StudioTab.PAGES -> PagesScreen(
@@ -1304,12 +1417,20 @@ private fun PaperSnapApp(
                                 onBulkMoveSelectedToDoc = viewModel::requestBulkMovePagesToDoc,
                                 onBulkDeleteSelected = viewModel::bulkDeletePages,
                                 onSaveProject = onSaveProject,
-                                onClearAll = viewModel::requestClearAll
+                                onClearAll = viewModel::requestClearAll,
+                                onRemoveDuplicatePages = viewModel::removeDuplicatePagesInActiveDoc,
+                                onToggleRecordVoiceMemo = onRequestVoiceMemoRecord,
+                                onTogglePlayVoiceMemo = viewModel::togglePlayVoiceMemo,
+                                onDeleteVoiceMemo = viewModel::deleteVoiceMemo,
+                                onOpenCollageDialog = viewModel::openCollageDialog,
+                                onOpenDiffDialog = viewModel::openDiffDialog,
+                                onOpenExpenseDashboard = viewModel::openExpenseDashboardDialog
                             )
 
                             StudioTab.EXPORT -> ExportScreen(
                                 state = state,
                                 repository = viewModel.repository,
+                                savedSignatures = state.savedSignatures,
                                 onToggleExportPage = viewModel::toggleExportPageSelection,
                                 onSelectAllExportPages = viewModel::setExportAllPages,
                                 onClearExportPageSelection = viewModel::setExportNoPages,
@@ -1323,6 +1444,11 @@ private fun PaperSnapApp(
                                 onPagesPerSheetChange = viewModel::updatePagesPerSheet,
                                 onTargetMaxKbChange = viewModel::updateTargetMaxSizeKb,
                                 onWatermarkTextChange = viewModel::updateWatermarkText,
+                                onWatermarkSignatureChange = viewModel::updateWatermarkSignatureId,
+                                onWatermarkPositionChange = viewModel::updateWatermarkPosition,
+                                onWatermarkOpacityChange = viewModel::updateWatermarkOpacity,
+                                onWatermarkAngleChange = viewModel::updateWatermarkAngleDeg,
+                                onAddBookmarksChange = viewModel::updateAddBookmarks,
                                 onHeaderChange = viewModel::updateHeaderText,
                                 onFooterChange = viewModel::updateFooterText,
                                 onDateStampChange = viewModel::updateAddDateStamp,
@@ -1334,6 +1460,7 @@ private fun PaperSnapApp(
                                 onExportDocx = viewModel::exportDocxAndShare,
                                 onExportXlsx = viewModel::exportXlsxAndShare,
                                 onExportReceiptCsv = viewModel::exportReceiptsCsvAndShare,
+                                onExportText = viewModel::exportTxtOrMd,
                                 onPrint = viewModel::printCurrentDocument,
                                 onSharePdf = { state.lastExport?.let { onSharePdfPath(it.absolutePath, it.fileName) } },
                                 onOpenPdf = onOpenPdf,
@@ -1721,6 +1848,7 @@ private fun PaperSnapApp(
                 defaultStampId = state.appSettings.defaultStampId,
                 pendingUploadedSignatureBitmap = state.pendingUploadedSignatureBitmap,
                 pendingUploadSignatureKind = state.pendingUploadSignatureKind,
+                appSettings = state.appSettings,
                 onPickSignatureImage = onPickSignatureImage,
                 onProcessSignatureImage = viewModel.repository::processSignatureBitmap,
                 onSaveUploadedSignature = viewModel::saveUploadedSignature,
@@ -1814,6 +1942,11 @@ private fun PaperSnapApp(
                 onPickDefaultSaveFolder = onPickDefaultSaveFolder,
                 onRequestEncryptedBackup = { showBackupPasswordPrompt = true },
                 onRequestRestoreBackup = { showRestorePasswordPrompt = true },
+                onCheckForUpdates = viewModel::checkForAppUpdates,
+                updateCheckStatus = state.updateCheckStatus,
+                updateChecking = state.updateChecking,
+                updateReleaseUrl = state.updateReleaseUrl,
+                onOpenUpdateUrl = onOpenExternalUrl,
                 onOpenAbout = viewModel::openAbout,
                 onDismiss = viewModel::dismissSettings
             )
@@ -1851,6 +1984,90 @@ private fun PaperSnapApp(
                 onSaveNewPdf = viewModel::extractPdfToNewPdf,
                 onOpenAsDoc = viewModel::extractPdfToNewDocument,
                 onDismiss = viewModel::dismissPdfExtractor
+            )
+        }
+
+        // Visiting / Business Card Contact Extractor (F1)
+        state.businessCardDialog?.let { parsed ->
+            BusinessCardDialog(
+                initialCard = parsed,
+                onDismiss = viewModel::dismissBusinessCardDialog,
+                onSaveToContacts = { card ->
+                    viewModel.dismissBusinessCardDialog()
+                    onInsertContact(card)
+                },
+                onShareVCard = viewModel::shareBusinessCardVCard
+            )
+        }
+
+        // Passport / Visa Photo Print Sheet (F2)
+        if (state.showPassportDialog) {
+            PassportPhotoDialog(
+                pageName = state.selectedPage?.name ?: "Photo",
+                isBusy = state.busyMessage != null,
+                onDismiss = viewModel::dismissPassportDialog,
+                onCreateSheet = viewModel::createPassportSheet
+            )
+        }
+
+        // A4 Multi-Document Proof Collage Sheet (F5)
+        if (state.showCollageDialog) {
+            val available = remember(state.documents) {
+                state.documents
+                    .filter { !it.isTrashed && !it.isLocked }
+                    .flatMap { d -> d.pages.map { p -> d.title to p } }
+            }
+            ProofCollageDialog(
+                availablePages = available,
+                isBusy = state.busyMessage != null,
+                onDismiss = viewModel::dismissCollageDialog,
+                onCreateCollage = viewModel::createProofCollage
+            )
+        }
+
+        // External PDF Size Compressor (F6)
+        state.pdfCompressor?.let { comp ->
+            PdfCompressorDialog(
+                sourceFileName = comp.displayName,
+                sourceSizeBytes = comp.sourceSizeBytes,
+                needsPassword = comp.needsPassword,
+                resultFileName = comp.resultFileName,
+                resultSizeBytes = comp.resultSizeBytes,
+                isBusy = comp.compressing,
+                onDismiss = viewModel::dismissPdfCompressor,
+                onCompress = viewModel::compressActivePdf,
+                onShareResult = viewModel::shareCompressedPdf,
+                onSaveResult = viewModel::saveCompressedPdf
+            )
+        }
+
+        // Offline Document OCR Diff Viewer (F9)
+        if (state.showDiffDialog) {
+            DocumentDiffDialog(
+                documents = state.documents,
+                initialLeftId = state.activeDocumentId,
+                onDismiss = viewModel::dismissDiffDialog
+            )
+        }
+
+        // Offline QR Code Generator (F11)
+        if (state.showQrGeneratorDialog) {
+            QrGeneratorDialog(
+                onDismiss = viewModel::dismissQrGeneratorDialog,
+                onShareQr = viewModel::shareGeneratedQr,
+                onSaveQrAsStamp = viewModel::saveGeneratedQrAsStamp
+            )
+        }
+
+        // Expense & GST Analytics Dashboard (F14)
+        if (state.showExpenseDashboardDialog) {
+            val summary = remember(state.documents) {
+                com.papersnap.studio.core.ExpenseAnalytics.summarize(state.documents)
+            }
+            ExpenseDashboardDialog(
+                summary = summary,
+                onDismiss = viewModel::dismissExpenseDashboardDialog,
+                onExportCsv = viewModel::exportExpenseDashboardCsv
             )
         }
 

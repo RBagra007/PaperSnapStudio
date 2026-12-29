@@ -95,7 +95,13 @@ data class AppSettings(
     val quickScanFolderId: String? = null,
     val backupFileNameTemplate: String = BackupFileNaming.DEFAULT_TEMPLATE,
     val autoBackupEnabled: Boolean = false,
-    val autoBackupDays: Int = 7
+    val autoBackupDays: Int = 7,
+    val smartAutoClassify: Boolean = true,
+    val formFullName: String = "",
+    val formPhone: String = "",
+    val formEmail: String = "",
+    val formAddress: String = "",
+    val formGstin: String = ""
 )
 
 data class StorageBreakdown(
@@ -129,7 +135,8 @@ data class DocumentPage(
     val originalFileName: String? = null,
     val cropApplied: Boolean = false,
     val annotations: List<PageAnnotation> = emptyList(),
-    val pageHash: String = ""
+    val pageHash: String = "",
+    val bookmarkTitle: String = ""
 )
 
 data class PdfExportSettings(
@@ -145,21 +152,28 @@ data class PdfExportSettings(
     val headerText: String = "",
     val footerText: String = "",
     val watermarkText: String = "",
-    val addDateStamp: Boolean = false
+    val addDateStamp: Boolean = false,
+    val watermarkSignatureId: String? = null,
+    val watermarkPosition: WatermarkPosition = WatermarkPosition.DIAGONAL,
+    val watermarkOpacity: Float = 0.25f,
+    val watermarkAngleDeg: Float = -32f,
+    val addBookmarks: Boolean = true
 )
 
 data class PdfPageImage(
     val jpegBytes: ByteArray,
     val width: Int,
     val height: Int,
-    val text: String
+    val text: String,
+    val bookmarkTitle: String = ""
 )
 
 data class PdfFilePageImage(
     val jpegFile: java.io.File,
     val width: Int,
     val height: Int,
-    val text: String
+    val text: String,
+    val bookmarkTitle: String = ""
 )
 
 data class ExportResult(

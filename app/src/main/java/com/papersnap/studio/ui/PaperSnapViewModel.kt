@@ -10,12 +10,17 @@ import android.speech.tts.TextToSpeech
 import com.papersnap.studio.core.AnnotationType
 import com.papersnap.studio.core.AppSettings
 import com.papersnap.studio.core.BackupFileNaming
+import com.papersnap.studio.core.BusinessCardParser
+import com.papersnap.studio.core.CollageLayout
 import com.papersnap.studio.core.DocumentFolder
 import com.papersnap.studio.core.DocumentLibraryCodec
 import com.papersnap.studio.core.DocumentNamingHelper
 import com.papersnap.studio.core.DocumentPage
 import com.papersnap.studio.core.DocumentSortOrder
+import com.papersnap.studio.core.DuplicatePageDetector
 import com.papersnap.studio.core.EnhancementFilter
+import com.papersnap.studio.core.ExpenseAnalytics
+import com.papersnap.studio.core.ExpenseSummary
 import com.papersnap.studio.core.ExpiryReminderHelper
 import com.papersnap.studio.core.ExportFormat
 import com.papersnap.studio.core.ExportImageFormat
@@ -36,6 +41,10 @@ import com.papersnap.studio.core.PageMargin
 import com.papersnap.studio.core.PageOrientation
 import com.papersnap.studio.core.PagesPerSheet
 import com.papersnap.studio.core.PaperSize
+import com.papersnap.studio.core.ParsedBusinessCard
+import com.papersnap.studio.core.PassportBgTint
+import com.papersnap.studio.core.PassportPhotoPreset
+import com.papersnap.studio.core.PassportSheetSize
 import com.papersnap.studio.core.PdfExportSettings
 import com.papersnap.studio.core.PointD
 import com.papersnap.studio.core.PrivacyDetector
@@ -47,13 +56,17 @@ import com.papersnap.studio.core.SavedSignature
 import com.papersnap.studio.core.ScanProfile
 import com.papersnap.studio.core.SecurityLock
 import com.papersnap.studio.core.SignatureKind
+import com.papersnap.studio.core.SmartClassifier
 import com.papersnap.studio.core.StorageBreakdown
+import com.papersnap.studio.core.WatermarkPosition
 import com.papersnap.studio.core.sanitizeFileName
 import com.papersnap.studio.data.AutoBackupKeystore
 import com.papersnap.studio.data.OcrEngine
 import com.papersnap.studio.data.OcrLineBox
 import com.papersnap.studio.data.PageRepository
 import com.papersnap.studio.data.SafFolderWriter
+import com.papersnap.studio.data.UpdateChecker
+import com.papersnap.studio.data.VoiceMemoRecorder
 import com.papersnap.studio.reminders.ReminderScheduler
 import com.papersnap.studio.ui.components.CameraScanMode
 import com.papersnap.studio.ui.components.ExportSheetMode
@@ -146,6 +159,17 @@ data class PrintPdfRequest(
     val jobName: String
 )
 
+data class PdfCompressorState(
+    val sourceFile: File,
+    val displayName: String,
+    val sourceSizeBytes: Long,
+    val needsPassword: Boolean = false,
+    val resultFile: File? = null,
+    val resultFileName: String? = null,
+    val resultSizeBytes: Long? = null,
+    val compressing: Boolean = false
+)
+
 data class PaperSnapUiState(
     val documents: List<SavedDocument> = emptyList(),
     val folders: List<DocumentFolder> = DocumentLibraryCodec.defaultFolders(),
@@ -180,9 +204,21 @@ data class PaperSnapUiState(
     val markupDialog: MarkupDialogState? = null,
     val pdfPasswordPrompt: PdfPasswordPromptState? = null,
     val pdfExtractor: PdfExtractorState? = null,
+    val pdfCompressor: PdfCompressorState? = null,
     val expiryTargetDoc: SavedDocument? = null,
     val idCardStudio: IdCardStudioState? = null,
     val extractedReceipt: ExtractedReceipt? = null,
+    val businessCardDialog: ParsedBusinessCard? = null,
+    val showPassportDialog: Boolean = false,
+    val showCollageDialog: Boolean = false,
+    val showDiffDialog: Boolean = false,
+    val showQrGeneratorDialog: Boolean = false,
+    val showExpenseDashboardDialog: Boolean = false,
+    val isRecordingVoiceMemo: Boolean = false,
+    val isPlayingVoiceMemo: Boolean = false,
+    val updateCheckStatus: String = "",
+    val updateChecking: Boolean = false,
+    val updateReleaseUrl: String? = null,
     val showInAppCamera: Boolean = false,
     val cameraScanMode: CameraScanMode = CameraScanMode.DOCUMENT,
     val cameraSessionCount: Int = 0,
@@ -284,6 +320,7 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
     private var ttsReady = false
     private var pendingVaultFilter = false
     private var pendingShortcutDocId: String? = null
+    private val voiceMemoRecorder = VoiceMemoRecorder(application.applicationContext)
 
     init {
         viewModelScope.launch {
@@ -353,6 +390,7 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         super.onCleared()
+        voiceMemoRecorder.release()
         runCatching { tts?.stop(); tts?.shutdown() }
     }
 
@@ -984,8 +1022,13 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
                     return@launch
                 }
                 val pages = repository.importPdfFromTempFile(temp, 1L, cleanTitle, defaultFilter)
+                val embeddedTexts = repository.extractTextFromPdfPages(temp)
+                val enrichedPages = pages.mapIndexed { idx, p ->
+                    val pdfText = embeddedTexts.getOrNull(idx).orEmpty()
+                    if (pdfText.isNotBlank()) p.copy(text = pdfText) else p
+                }
                 repository.deleteTempPdf(temp)
-                pages
+                enrichedPages
             }.onSuccess { imported ->
                 if (imported.isEmpty()) {
                     _uiState.update { it.copy(busyMessage = null, toastMessage = "PDF has no readable pages") }
@@ -1761,6 +1804,7 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updatePageName(name: String) = updateSelected { it.copy(name = name) }
+    fun updatePageBookmarkTitle(title: String) = updateSelected { it.copy(bookmarkTitle = title.take(80)) }
     fun updateFilter(filter: EnhancementFilter) = updateSelected(recordHistory = true) { it.copy(filter = filter) }
     fun updateContrast(contrast: Int) = updateSelected { it.copy(contrast = contrast.coerceIn(70, 170)) }
     fun updateBrightness(brightness: Int) = updateSelected { it.copy(bright = brightness.coerceIn(70, 140)) }
@@ -1817,19 +1861,47 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
                 val text = result.text
                 ocrLineBoxesByPage[page.id] = result.lines
                 val note = result.fallbackNote
+                var classifyHint = ""
+                val autoClassify = _uiState.value.appSettings.smartAutoClassify
+                val suggestion = if (autoClassify && text.isNotBlank()) SmartClassifier.classify(text) else null
                 _uiState.update { state ->
                     val updated = state.pages.map { if (it.id == page.id) it.copy(text = text) else it }
+                    val synced = state.copy(pages = updated).withActiveSynced(touchTimestamp = true, clearExportedPdf = true)
+                    val docsAfterClassify = if (suggestion != null) {
+                        synced.documents.map { doc ->
+                            if (doc.id == synced.activeDocumentId) {
+                                val nextFolder = doc.folderId ?: suggestion.suggestedFolderId?.takeIf { fid ->
+                                    state.folders.any { it.id == fid }
+                                }
+                                val nextTags = if (doc.tags.any { it.equals(suggestion.suggestedTag, true) }) {
+                                    doc.tags
+                                } else {
+                                    doc.tags + suggestion.suggestedTag
+                                }
+                                classifyHint = if (suggestion.suggestVaultLock && !doc.isLocked) {
+                                    " · Tagged #${suggestion.suggestedTag} (consider Vault Lock)"
+                                } else {
+                                    " · Tagged #${suggestion.suggestedTag}"
+                                }
+                                doc.copy(folderId = nextFolder, tags = nextTags)
+                            } else {
+                                doc
+                            }
+                        }
+                    } else {
+                        synced.documents
+                    }
                     val statusMsg = when {
                         note != null -> note
-                        text.isNotBlank() -> "Text recognized offline (${lang.label}). Review before exporting."
+                        text.isNotBlank() -> "Text recognized offline (${lang.label})$classifyHint. Review before exporting."
                         else -> "No readable text detected."
                     }
-                    state.copy(
-                        pages = updated,
+                    synced.copy(
+                        documents = docsAfterClassify,
                         ocrBusy = false,
                         ocrStatus = statusMsg,
-                        toastMessage = note ?: if (text.isNotBlank()) "OCR completed" else "No text detected"
-                    ).withActiveSynced(touchTimestamp = true, clearExportedPdf = true)
+                        toastMessage = note ?: if (text.isNotBlank()) "OCR completed$classifyHint" else "No text detected"
+                    )
                 }
                 scheduleLibrarySave()
             }.onFailure { err ->
@@ -2297,6 +2369,11 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
     fun updatePagesPerSheet(perSheet: PagesPerSheet) = updatePdfSettings { it.copy(pagesPerSheet = perSheet) }
     fun updateTargetMaxSizeKb(kb: Int) = updatePdfSettings { it.copy(targetMaxSizeKb = kb.coerceAtLeast(0)) }
     fun updateWatermarkText(text: String) = updatePdfSettings { it.copy(watermarkText = text) }
+    fun updateWatermarkSignatureId(id: String?) = updatePdfSettings { it.copy(watermarkSignatureId = id) }
+    fun updateWatermarkPosition(position: WatermarkPosition) = updatePdfSettings { it.copy(watermarkPosition = position) }
+    fun updateWatermarkOpacity(opacity: Float) = updatePdfSettings { it.copy(watermarkOpacity = opacity.coerceIn(0.06f, 0.85f)) }
+    fun updateWatermarkAngleDeg(angle: Float) = updatePdfSettings { it.copy(watermarkAngleDeg = angle.coerceIn(-90f, 90f)) }
+    fun updateAddBookmarks(enabled: Boolean) = updatePdfSettings { it.copy(addBookmarks = enabled) }
     fun updateHeaderText(text: String) = updatePdfSettings { it.copy(headerText = text) }
     fun updateFooterText(text: String) = updatePdfSettings { it.copy(footerText = text) }
     fun updateAddDateStamp(enabled: Boolean) = updatePdfSettings { it.copy(addDateStamp = enabled) }
@@ -2811,6 +2888,26 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                     }.onFailure {
                         _uiState.update { it.copy(busyMessage = null, toastMessage = "XLSX export failed") }
+                    }
+                }
+            }
+
+            ExportFormat.TXT, ExportFormat.MD -> {
+                val asMd = format == ExportFormat.MD
+                viewModelScope.launch {
+                    _uiState.update { it.copy(busyMessage = if (asMd) "Exporting Markdown…" else "Exporting Text…") }
+                    runCatching {
+                        repository.exportDocumentTextFile(title, targetPages, asMarkdown = asMd)
+                    }.onSuccess { file ->
+                        _uiState.update {
+                            if (saveToDevice) {
+                                it.copy(busyMessage = null, saveFileRequest = SaveFileRequest(file, file.name, format.mimeType))
+                            } else {
+                                it.copy(busyMessage = null, shareImagesRequest = ShareImagesRequest(listOf(file), format.mimeType))
+                            }
+                        }
+                    }.onFailure {
+                        _uiState.update { it.copy(busyMessage = null, toastMessage = "Text export failed") }
                     }
                 }
             }
@@ -3863,6 +3960,458 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             scheduleLibrarySave()
+        }
+    }
+
+    // --- v1.2.0 Actions ---
+
+    fun openBusinessCardDialog() {
+        val text = _uiState.value.selectedPage?.text.orEmpty()
+        _uiState.update { it.copy(businessCardDialog = BusinessCardParser.parse(text)) }
+    }
+
+    fun dismissBusinessCardDialog() {
+        _uiState.update { it.copy(businessCardDialog = null) }
+    }
+
+    fun shareBusinessCardVCard(card: ParsedBusinessCard) {
+        viewModelScope.launch {
+            runCatching {
+                val vcf = BusinessCardParser.toVCard(card)
+                val safeName = sanitizeFileName(card.name.ifBlank { card.company.ifBlank { "contact" } })
+                repository.exportPlainTextCacheFile("$safeName.vcf", vcf)
+            }.onSuccess { file ->
+                _uiState.update {
+                    it.copy(
+                        businessCardDialog = null,
+                        shareImagesRequest = ShareImagesRequest(listOf(file), "text/x-vcard")
+                    )
+                }
+            }.onFailure {
+                showToast("Could not create vCard file")
+            }
+        }
+    }
+
+    fun openPassportDialog() {
+        if (_uiState.value.selectedPage == null) return
+        _uiState.update { it.copy(showPassportDialog = true) }
+    }
+
+    fun dismissPassportDialog() {
+        _uiState.update { it.copy(showPassportDialog = false) }
+    }
+
+    fun createPassportSheet(
+        preset: PassportPhotoPreset,
+        sheetSize: PassportSheetSize,
+        bgTint: PassportBgTint,
+        maxCopies: Int
+    ) {
+        val snap = _uiState.value
+        val page = snap.selectedPage ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(showPassportDialog = false, busyMessage = "Creating 300 DPI passport sheet…") }
+            runCatching {
+                repository.composePassportSheet(
+                    page = page,
+                    preset = preset,
+                    sheetSize = sheetSize,
+                    bgTint = bgTint,
+                    maxCopies = maxCopies,
+                    signatures = snap.signaturesMap,
+                    fileNameBase = "${sanitizeFileName(page.name)}-passport"
+                )
+            }.onSuccess { export ->
+                _uiState.update {
+                    it.copy(
+                        busyMessage = null,
+                        lastExport = export,
+                        sharePdfRequest = SharePdfRequest(export.absolutePath, export.fileName),
+                        toastMessage = "Passport sheet PDF ready (${export.sizeBytes / 1024L} KB)"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(busyMessage = null, toastMessage = "Passport sheet failed: ${err.message ?: "error"}")
+                }
+            }
+        }
+    }
+
+    fun removeFingersOnSelected() {
+        val page = _uiState.value.selectedPage ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(busyMessage = "Removing border fingers…") }
+            val result = repository.applyFingerRemovalToPage(page)
+            if (result != null) {
+                updateSelected(recordHistory = true) {
+                    it.copy(
+                        originalFileName = result.originalFileName,
+                        cropApplied = true,
+                        widthPx = result.widthPx,
+                        heightPx = result.heightPx,
+                        revision = it.revision + 1
+                    )
+                }
+                _uiState.update { it.copy(busyMessage = null, toastMessage = "Border finger cleanup applied") }
+            } else {
+                _uiState.update { it.copy(busyMessage = null, toastMessage = "Could not process page") }
+            }
+        }
+    }
+
+    fun dewarpSelectedBookPage() {
+        val page = _uiState.value.selectedPage ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(busyMessage = "Flattening book curve…") }
+            val result = repository.applyBookDewarpToPage(page)
+            if (result != null) {
+                updateSelected(recordHistory = true) {
+                    it.copy(
+                        originalFileName = result.originalFileName,
+                        cropApplied = true,
+                        widthPx = result.widthPx,
+                        heightPx = result.heightPx,
+                        revision = it.revision + 1
+                    )
+                }
+                _uiState.update { it.copy(busyMessage = null, toastMessage = "Book curve dewarp applied") }
+            } else {
+                _uiState.update { it.copy(busyMessage = null, toastMessage = "Could not process page") }
+            }
+        }
+    }
+
+    fun openCollageDialog() {
+        _uiState.update { it.copy(showCollageDialog = true) }
+    }
+
+    fun dismissCollageDialog() {
+        _uiState.update { it.copy(showCollageDialog = false) }
+    }
+
+    fun createProofCollage(pages: List<DocumentPage>, layout: CollageLayout, showLabels: Boolean) {
+        if (pages.size < 2) return
+        val sigMap = _uiState.value.signaturesMap
+        viewModelScope.launch {
+            _uiState.update { it.copy(showCollageDialog = false, busyMessage = "Building A4 collage sheet…") }
+            runCatching {
+                repository.composeProofCollage(
+                    pages = pages,
+                    layout = layout,
+                    pageId = 1L,
+                    name = "Collage ${layout.label}",
+                    showLabels = showLabels,
+                    signatures = sigMap
+                )
+            }.onSuccess { sheetPage ->
+                createNewActiveDocumentInternal("Collage Sheet")
+                nextPageId = 2L
+                _uiState.update { state ->
+                    state.copy(
+                        pages = listOf(sheetPage),
+                        selectedPageId = sheetPage.id,
+                        activeTab = StudioTab.PAGES,
+                        busyMessage = null,
+                        toastMessage = "Created A4 proof collage sheet"
+                    ).withActiveSynced(touchTimestamp = true, clearExportedPdf = true)
+                }
+                scheduleLibrarySave()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(busyMessage = null, toastMessage = "Collage failed: ${err.message ?: "error"}")
+                }
+            }
+        }
+    }
+
+    fun openPdfCompressor(inputStream: InputStream, rawTitle: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(busyMessage = "Loading PDF…") }
+            runCatching {
+                val temp = repository.copyStreamToTempPdf(inputStream)
+                runCatching { inputStream.close() }
+                val needsPw = repository.isPdfPasswordProtected(temp)
+                Triple(temp, rawTitle.substringBeforeLast('.').ifBlank { "Document" }, needsPw)
+            }.onSuccess { (temp, title, needsPw) ->
+                _uiState.update {
+                    it.copy(
+                        busyMessage = null,
+                        pdfCompressor = PdfCompressorState(
+                            sourceFile = temp,
+                            displayName = title,
+                            sourceSizeBytes = temp.length(),
+                            needsPassword = needsPw
+                        )
+                    )
+                }
+            }.onFailure {
+                _uiState.update { it.copy(busyMessage = null, toastMessage = "Could not load selected PDF") }
+            }
+        }
+    }
+
+    fun dismissPdfCompressor() {
+        val current = _uiState.value.pdfCompressor
+        if (current != null) {
+            repository.deleteTempPdf(current.sourceFile)
+        }
+        _uiState.update { it.copy(pdfCompressor = null) }
+    }
+
+    fun compressActivePdf(targetMaxKb: Int, password: String?) {
+        val current = _uiState.value.pdfCompressor ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(pdfCompressor = current.copy(compressing = true)) }
+            runCatching {
+                repository.compressExistingPdf(
+                    sourcePdf = current.sourceFile,
+                    targetMaxSizeKb = targetMaxKb,
+                    outputBaseName = current.displayName,
+                    password = password
+                )
+            }.onSuccess { res ->
+                _uiState.update { st ->
+                    val comp = st.pdfCompressor ?: return@update st
+                    st.copy(
+                        pdfCompressor = comp.copy(
+                            compressing = false,
+                            resultFile = File(res.absolutePath),
+                            resultFileName = res.fileName,
+                            resultSizeBytes = res.sizeBytes
+                        )
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { st ->
+                    val comp = st.pdfCompressor ?: return@update st
+                    st.copy(
+                        pdfCompressor = comp.copy(compressing = false),
+                        toastMessage = "Compression failed: ${err.message ?: "check password"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun shareCompressedPdf() {
+        val comp = _uiState.value.pdfCompressor ?: return
+        val file = comp.resultFile ?: return
+        val name = comp.resultFileName ?: file.name
+        _uiState.update { it.copy(sharePdfRequest = SharePdfRequest(file.absolutePath, name)) }
+    }
+
+    fun saveCompressedPdf() {
+        val comp = _uiState.value.pdfCompressor ?: return
+        val file = comp.resultFile ?: return
+        val name = comp.resultFileName ?: file.name
+        _uiState.update { it.copy(saveFileRequest = SaveFileRequest(file, name, "application/pdf")) }
+    }
+
+    fun openDiffDialog() {
+        _uiState.update { it.copy(showDiffDialog = true) }
+    }
+
+    fun dismissDiffDialog() {
+        _uiState.update { it.copy(showDiffDialog = false) }
+    }
+
+    fun openQrGeneratorDialog() {
+        _uiState.update { it.copy(showQrGeneratorDialog = true) }
+    }
+
+    fun dismissQrGeneratorDialog() {
+        _uiState.update { it.copy(showQrGeneratorDialog = false) }
+    }
+
+    fun shareGeneratedQr(bitmap: Bitmap, label: String) {
+        viewModelScope.launch {
+            runCatching {
+                val safe = sanitizeFileName(label).ifBlank { "papersnap-qr" }
+                repository.exportBitmapPngToCache("$safe.png", bitmap)
+            }.onSuccess { file ->
+                _uiState.update {
+                    it.copy(
+                        showQrGeneratorDialog = false,
+                        shareImagesRequest = ShareImagesRequest(listOf(file), "image/png")
+                    )
+                }
+            }.onFailure {
+                showToast("Could not export QR image")
+            }
+        }
+    }
+
+    fun saveGeneratedQrAsStamp(bitmap: Bitmap, label: String) {
+        viewModelScope.launch {
+            val fileName = repository.saveGeneratedQrAsStamp(bitmap)
+            if (fileName == null) {
+                showToast("Could not save QR stamp")
+                return@launch
+            }
+            val newSig = SavedSignature(
+                id = "qr_${UUID.randomUUID().toString().take(8)}",
+                name = label.ifBlank { "QR Stamp" },
+                imageFileName = fileName,
+                kind = SignatureKind.STAMP,
+                details = "Generated offline QR stamp"
+            )
+            val updated = _uiState.value.savedSignatures + newSig
+            repository.saveSignatures(updated)
+            val nextBitmaps = _uiState.value.signatureBitmaps + (newSig.id to bitmap.copy(Bitmap.Config.ARGB_8888, false))
+            _uiState.update {
+                it.copy(
+                    savedSignatures = updated,
+                    signatureBitmaps = nextBitmaps,
+                    showQrGeneratorDialog = false,
+                    toastMessage = "Saved \"${newSig.name}\" to Stamps"
+                )
+            }
+        }
+    }
+
+    fun openExpenseDashboardDialog() {
+        _uiState.update { it.copy(showExpenseDashboardDialog = true) }
+    }
+
+    fun dismissExpenseDashboardDialog() {
+        _uiState.update { it.copy(showExpenseDashboardDialog = false) }
+    }
+
+    fun exportExpenseDashboardCsv() {
+        val summary = ExpenseAnalytics.summarize(_uiState.value.documents)
+        viewModelScope.launch {
+            runCatching {
+                val csv = ExpenseAnalytics.toCsv(summary)
+                repository.exportPlainTextCacheFile("papersnap-expenses-gst.csv", csv)
+            }.onSuccess { file ->
+                _uiState.update {
+                    it.copy(
+                        showExpenseDashboardDialog = false,
+                        shareImagesRequest = ShareImagesRequest(listOf(file), "text/csv")
+                    )
+                }
+            }.onFailure {
+                showToast("CSV export failed")
+            }
+        }
+    }
+
+    fun exportTxtOrMd(asMarkdown: Boolean) {
+        val fmt = if (asMarkdown) ExportFormat.MD else ExportFormat.TXT
+        performExportAction(fmt, saveToDevice = false)
+    }
+
+    fun removeDuplicatePagesInActiveDoc(dupIds: Set<Long>) {
+        if (dupIds.isEmpty()) return
+        val snap = _uiState.value
+        val toDelete = snap.pages.filter { it.id in dupIds }
+        val kept = snap.pages.filterNot { it.id in dupIds }
+        if (kept.isEmpty()) return
+        viewModelScope.launch {
+            toDelete.forEach { repository.deletePageFiles(it) }
+            _uiState.update { state ->
+                val nextSel = state.selectedPageId?.takeIf { id -> kept.any { it.id == id } } ?: kept.first().id
+                state.copy(
+                    pages = kept,
+                    selectedPageId = nextSel,
+                    toastMessage = "Removed ${toDelete.size} duplicate page(s)"
+                ).withActiveSynced(touchTimestamp = true, clearExportedPdf = true)
+            }
+            scheduleLibrarySave()
+        }
+    }
+
+    fun toggleRecordVoiceMemo() {
+        val doc = _uiState.value.activeDocument ?: return
+        if (voiceMemoRecorder.isRecording) {
+            val saved = voiceMemoRecorder.stopRecording(discard = false)
+            _uiState.update { it.copy(isRecordingVoiceMemo = false) }
+            if (saved != null) {
+                val oldMemo = doc.voiceMemoFileName
+                viewModelScope.launch {
+                    if (!oldMemo.isNullOrBlank()) repository.deleteVoiceMemoFile(oldMemo)
+                    _uiState.update { st ->
+                        val updatedDocs = st.documents.map {
+                            if (it.id == doc.id) it.copy(voiceMemoFileName = saved.name, updatedAtMillis = System.currentTimeMillis())
+                            else it
+                        }
+                        st.copy(documents = updatedDocs, toastMessage = "Voice memo saved")
+                    }
+                    scheduleLibrarySave()
+                }
+            } else {
+                showToast("Recording discarded")
+            }
+        } else {
+            val started = voiceMemoRecorder.startRecording(repository.voiceMemosDirectory())
+            if (started != null) {
+                _uiState.update { it.copy(isRecordingVoiceMemo = true, isPlayingVoiceMemo = false, toastMessage = "Recording voice memo…") }
+            } else {
+                showToast("Could not start microphone recording")
+            }
+        }
+    }
+
+    fun togglePlayVoiceMemo() {
+        val doc = _uiState.value.activeDocument ?: return
+        val memoName = doc.voiceMemoFileName ?: return
+        if (voiceMemoRecorder.isPlaying) {
+            voiceMemoRecorder.stopPlayback()
+            _uiState.update { it.copy(isPlayingVoiceMemo = false) }
+            return
+        }
+        val file = repository.voiceMemoFile(memoName)
+        val started = voiceMemoRecorder.playFile(file) {
+            _uiState.update { it.copy(isPlayingVoiceMemo = false) }
+        }
+        _uiState.update { it.copy(isPlayingVoiceMemo = started) }
+        if (!started) showToast("Voice memo file missing")
+    }
+
+    fun deleteVoiceMemo() {
+        val doc = _uiState.value.activeDocument ?: return
+        val memoName = doc.voiceMemoFileName ?: return
+        voiceMemoRecorder.stopPlayback()
+        viewModelScope.launch {
+            repository.deleteVoiceMemoFile(memoName)
+            _uiState.update { st ->
+                val updatedDocs = st.documents.map {
+                    if (it.id == doc.id) it.copy(voiceMemoFileName = null, updatedAtMillis = System.currentTimeMillis())
+                    else it
+                }
+                st.copy(documents = updatedDocs, isPlayingVoiceMemo = false, toastMessage = "Voice memo deleted")
+            }
+            scheduleLibrarySave()
+        }
+    }
+
+    fun checkForAppUpdates() {
+        if (_uiState.value.updateChecking) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(updateChecking = true, updateCheckStatus = "Checking GitHub Releases…", updateReleaseUrl = null) }
+            UpdateChecker.checkLatestRelease().onSuccess { info ->
+                _uiState.update {
+                    it.copy(
+                        updateChecking = false,
+                        updateCheckStatus = if (info.isUpdateAvailable) {
+                            "Update available: v${info.latestVersion} (installed v${info.currentVersion})"
+                        } else {
+                            "Up to date (v${info.currentVersion})"
+                        },
+                        updateReleaseUrl = if (info.isUpdateAvailable) info.releaseUrl else null
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        updateChecking = false,
+                        updateCheckStatus = "Could not check updates: ${err.message ?: "offline"}",
+                        updateReleaseUrl = null
+                    )
+                }
+            }
         }
     }
 

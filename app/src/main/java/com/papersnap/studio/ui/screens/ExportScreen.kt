@@ -35,6 +35,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -57,6 +59,8 @@ import com.papersnap.studio.core.PageOrientation
 import com.papersnap.studio.core.PagesPerSheet
 import com.papersnap.studio.core.PaperSize
 import com.papersnap.studio.core.PdfGenerator
+import com.papersnap.studio.core.SavedSignature
+import com.papersnap.studio.core.WatermarkPosition
 import com.papersnap.studio.core.WatermarkPreset
 import com.papersnap.studio.data.PageRepository
 import com.papersnap.studio.ui.PaperSnapUiState
@@ -64,11 +68,13 @@ import com.papersnap.studio.ui.components.ExportSheetMode
 import com.papersnap.studio.ui.components.StudioCard
 import com.papersnap.studio.ui.components.TransformedPageImage
 import com.papersnap.studio.ui.theme.PaperSnapColors
+import kotlin.math.roundToInt
 
 @Composable
 fun ExportScreen(
     state: PaperSnapUiState,
     repository: PageRepository,
+    savedSignatures: List<SavedSignature> = emptyList(),
     onToggleExportPage: (Long) -> Unit = {},
     onSelectAllExportPages: () -> Unit = {},
     onClearExportPageSelection: () -> Unit = {},
@@ -82,6 +88,11 @@ fun ExportScreen(
     onPagesPerSheetChange: (PagesPerSheet) -> Unit,
     onTargetMaxKbChange: (Int) -> Unit = {},
     onWatermarkTextChange: (String) -> Unit = {},
+    onWatermarkSignatureChange: (String?) -> Unit = {},
+    onWatermarkPositionChange: (WatermarkPosition) -> Unit = {},
+    onWatermarkOpacityChange: (Float) -> Unit = {},
+    onWatermarkAngleChange: (Float) -> Unit = {},
+    onAddBookmarksChange: (Boolean) -> Unit = {},
     onHeaderChange: (String) -> Unit = {},
     onFooterChange: (String) -> Unit = {},
     onDateStampChange: (Boolean) -> Unit = {},
@@ -93,6 +104,7 @@ fun ExportScreen(
     onExportDocx: () -> Unit = {},
     onExportXlsx: () -> Unit = {},
     onExportReceiptCsv: () -> Unit = {},
+    onExportText: (asMarkdown: Boolean) -> Unit = {},
     onPrint: () -> Unit,
     onSharePdf: () -> Unit,
     onOpenPdf: () -> Unit,
@@ -342,6 +354,71 @@ fun ExportScreen(
                         shape = RoundedCornerShape(9.dp),
                         colors = textFieldColors()
                     )
+                    val logoItems = savedSignatures.filter { it.imageFileName != null }
+                    if (logoItems.isNotEmpty()) {
+                        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                modifier = Modifier.height(32.dp).clip(RoundedCornerShape(8.dp)).clickable { onWatermarkSignatureChange(null) },
+                                color = if (settings.watermarkSignatureId == null) PaperSnapColors.MintSoft else PaperSnapColors.CardAlt,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, if (settings.watermarkSignatureId == null) PaperSnapColors.BrandGreen else PaperSnapColors.LineHairline)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 9.dp)) {
+                                    Text("No Logo", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                                }
+                            }
+                            logoItems.forEach { sig ->
+                                val selected = settings.watermarkSignatureId == sig.id
+                                Surface(
+                                    modifier = Modifier.height(32.dp).clip(RoundedCornerShape(8.dp)).clickable { onWatermarkSignatureChange(sig.id) },
+                                    color = if (selected) PaperSnapColors.MintSoft else PaperSnapColors.CardAlt,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, if (selected) PaperSnapColors.BrandGreen else PaperSnapColors.LineHairline)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 9.dp)) {
+                                        Text("Logo: ${sig.name.take(14)}", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = if (selected) PaperSnapColors.MintInk else PaperSnapColors.InkPrimary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (settings.watermarkText.isNotBlank() || settings.watermarkSignatureId != null) {
+                        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            WatermarkPosition.entries.forEach { pos ->
+                                val selected = settings.watermarkPosition == pos
+                                Surface(
+                                    modifier = Modifier.height(32.dp).clip(RoundedCornerShape(8.dp)).clickable { onWatermarkPositionChange(pos) },
+                                    color = if (selected) PaperSnapColors.MintSoft else PaperSnapColors.CardAlt,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, if (selected) PaperSnapColors.BrandGreen else PaperSnapColors.LineHairline)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 9.dp)) {
+                                        Text(pos.label, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = if (selected) PaperSnapColors.MintInk else PaperSnapColors.InkPrimary)
+                                    }
+                                }
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Opacity ${(settings.watermarkOpacity * 100).roundToInt()}%", fontSize = 11.sp, color = PaperSnapColors.InkLabel)
+                            Text("Angle ${settings.watermarkAngleDeg.roundToInt()}°", fontSize = 11.sp, color = PaperSnapColors.InkLabel)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Slider(
+                                value = settings.watermarkOpacity,
+                                onValueChange = onWatermarkOpacityChange,
+                                valueRange = 0.08f..0.75f,
+                                modifier = Modifier.weight(1f),
+                                colors = SliderDefaults.colors(thumbColor = PaperSnapColors.BrandGreen, activeTrackColor = PaperSnapColors.BrandGreen)
+                            )
+                            Slider(
+                                value = settings.watermarkAngleDeg,
+                                onValueChange = onWatermarkAngleChange,
+                                valueRange = -60f..60f,
+                                modifier = Modifier.weight(1f),
+                                colors = SliderDefaults.colors(thumbColor = PaperSnapColors.BrandGreen, activeTrackColor = PaperSnapColors.BrandGreen)
+                            )
+                        }
+                    }
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -368,6 +445,28 @@ fun ExportScreen(
                 ToggleOptionRow("Add date stamp", settings.addDateStamp, onDateStampChange)
                 ToggleOptionRow("Add page numbers", settings.addPageNumbers, onPageNumbersChange)
                 ToggleOptionRow("Add text as selectable PDF text", settings.addTextLayer, onTextLayerChange)
+                ToggleOptionRow("Add PDF outline bookmarks", settings.addBookmarks, onAddBookmarksChange)
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { onExportText(false) },
+                        enabled = selectedCount > 0 && !state.exportBusy,
+                        modifier = Modifier.weight(1f).height(38.dp),
+                        shape = RoundedCornerShape(9.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                    ) {
+                        Text("Export .TXT", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                    }
+                    OutlinedButton(
+                        onClick = { onExportText(true) },
+                        enabled = selectedCount > 0 && !state.exportBusy,
+                        modifier = Modifier.weight(1f).height(38.dp),
+                        shape = RoundedCornerShape(9.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                    ) {
+                        Text("Export .MD", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                    }
+                }
 
                 val canOpenSheet = selectedCount > 0 || state.documents.any { !it.isTrashed && !it.isLocked }
                 val defaultFmt = state.appSettings.lastExportFormat
