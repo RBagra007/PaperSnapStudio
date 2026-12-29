@@ -65,22 +65,34 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.papersnap.studio.core.AppLanguage
 import com.papersnap.studio.core.AppSettings
+import com.papersnap.studio.core.DocumentFolder
+import com.papersnap.studio.core.DocumentNamingHelper
 import com.papersnap.studio.core.EnhancementFilter
 import com.papersnap.studio.core.OcrLanguage
+import com.papersnap.studio.core.ScanProfile
 import com.papersnap.studio.core.SecurityLock
+import com.papersnap.studio.core.StorageBreakdown
 import com.papersnap.studio.core.ThemeMode
 import com.papersnap.studio.ui.screens.textFieldColors
 import com.papersnap.studio.ui.theme.PaperSnapColors
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
 fun SettingsDialog(
     settings: AppSettings,
+    folders: List<DocumentFolder> = emptyList(),
+    storageBreakdown: StorageBreakdown = StorageBreakdown(),
     signaturesCount: Int = 0,
     stampsCount: Int = 0,
     defaultSignatureName: String? = null,
     defaultStampName: String? = null,
     onSettingsChange: (AppSettings) -> Unit,
+    onSelectScanProfile: (ScanProfile) -> Unit = { onSettingsChange(settings.copy(activeScanProfile = it, defaultFilter = it.defaultFilter)) },
+    onApplyNamingTemplateNow: () -> Unit = {},
+    onCleanTempFiles: () -> Unit = {},
+    onCleanOriginalBackups: () -> Unit = {},
+    onEmptyTrash: () -> Unit = {},
     onManageSignaturesAndStamps: () -> Unit = {},
     onPickDefaultSaveFolder: () -> Unit = {},
     onRequestEncryptedBackup: () -> Unit = {},
@@ -90,6 +102,7 @@ fun SettingsDialog(
 ) {
     val context = LocalContext.current
     var showPinSetup by remember { mutableStateOf(false) }
+    var confirmCleanOriginals by remember { mutableStateOf(false) }
     var phoneLockWarning by remember { mutableStateOf<String?>(null) }
 
     BackHandler {
@@ -596,6 +609,175 @@ fun SettingsDialog(
                         }
                     }
 
+                    // Workflow Profile & Smart Naming Template
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = PaperSnapColors.CardAlt,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Workflow Profile & Smart Naming", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                            Text(
+                                settings.activeScanProfile.description,
+                                fontSize = 11.sp,
+                                color = PaperSnapColors.InkMuted
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                ScanProfile.entries.forEach { profile ->
+                                    ChoicePill(profile.shortLabel, settings.activeScanProfile == profile, horizontalPad = 10) {
+                                        onSelectScanProfile(profile)
+                                    }
+                                }
+                            }
+                            if (folders.isNotEmpty()) {
+                                Text("Quick scan target folder", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    ChoicePill("Auto", settings.quickScanFolderId == null, horizontalPad = 10) {
+                                        onSettingsChange(settings.copy(quickScanFolderId = null))
+                                    }
+                                    folders.forEach { f ->
+                                        ChoicePill(f.name, settings.quickScanFolderId == f.id, horizontalPad = 10) {
+                                            onSettingsChange(settings.copy(quickScanFolderId = f.id))
+                                        }
+                                    }
+                                }
+                            }
+                            Text("Export filename template", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                DocumentNamingHelper.presetTemplates.forEach { (tpl, label) ->
+                                    ChoicePill(label, settings.namingTemplate == tpl, horizontalPad = 10) {
+                                        onSettingsChange(settings.copy(namingTemplate = tpl))
+                                    }
+                                }
+                            }
+                            val previewName = remember(settings.namingTemplate, settings.activeScanProfile) {
+                                DocumentNamingHelper.formatFileName(
+                                    template = settings.namingTemplate,
+                                    title = "Electric-Bill",
+                                    category = settings.activeScanProfile.shortLabel,
+                                    ocrText = "Invoice No: INV-2026-42",
+                                    sequenceNumber = 1
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Preview: $previewName.pdf",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = PaperSnapColors.MintInk,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                    maxLines = 1
+                                )
+                                TextButton(onClick = onApplyNamingTemplateNow) {
+                                    Text("Apply to active", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.BrandGreen)
+                                }
+                            }
+                        }
+                    }
+
+                    // Storage Analyzer & Orphan Cleanup
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = PaperSnapColors.CardAlt,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Storage Analyzer", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                                Text(
+                                    formatStorageMb(storageBreakdown.totalBytes),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = PaperSnapColors.MintInk
+                                )
+                            }
+                            Text(
+                                text = "Scans: ${formatStorageMb(storageBreakdown.scanBytes)} · Originals: ${formatStorageMb(storageBreakdown.originalBackupBytes)} (${storageBreakdown.originalBackupCount}) · Signatures: ${formatStorageMb(storageBreakdown.signatureBytes)} · Temp: ${formatStorageMb(storageBreakdown.tempBytes)}",
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                color = PaperSnapColors.InkMuted
+                            )
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                OutlinedButton(
+                                    onClick = onCleanTempFiles,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(9.dp),
+                                    border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                                ) {
+                                    Text("Clean temp", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { confirmCleanOriginals = true },
+                                    enabled = storageBreakdown.originalBackupCount > 0,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(9.dp),
+                                    border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                                ) {
+                                    Text("Drop backups", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = onEmptyTrash,
+                                    enabled = storageBreakdown.trashDocCount > 0,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(9.dp),
+                                    border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                                ) {
+                                    Text("Empty trash", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.DangerRed, maxLines = 1)
+                                }
+                            }
+                            if (confirmCleanOriginals) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = Color(0xFFFFF7ED),
+                                    shape = RoundedCornerShape(9.dp),
+                                    border = BorderStroke(1.dp, Color(0xFFFDBA74))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            "Remove ${storageBreakdown.originalBackupCount} pre-crop backup(s)?",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF9A3412),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(onClick = { confirmCleanOriginals = false }) {
+                                            Text("Cancel", fontSize = 11.sp, color = PaperSnapColors.InkPrimary)
+                                        }
+                                        TextButton(onClick = {
+                                            confirmCleanOriginals = false
+                                            onCleanOriginalBackups()
+                                        }) {
+                                            Text("Delete", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.DangerRed)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -764,4 +946,11 @@ private fun SettingsSwitchRow(
             )
         )
     }
+}
+
+private fun formatStorageMb(bytes: Long): String = when {
+    bytes >= 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+    bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    bytes >= 1024L -> "${bytes / 1024L} KB"
+    else -> "$bytes B"
 }

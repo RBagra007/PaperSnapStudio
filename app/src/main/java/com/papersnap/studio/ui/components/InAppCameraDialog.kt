@@ -145,6 +145,7 @@ private data class LiveOverlayQuad(
 
 private class LumaScratch {
     var buffer: ByteArray = ByteArray(0)
+    val workspace = GeometryProcessor.QuadDetectionWorkspace()
     fun ensure(size: Int): ByteArray {
         if (buffer.size != size) {
             buffer = ByteArray(size)
@@ -1628,7 +1629,7 @@ private fun analyzeDocumentBounds(proxy: ImageProxy, scratch: LumaScratch): Live
     }
     buffer.rewind()
 
-    val detected = GeometryProcessor.detectDocumentQuadFromLuma(luma, dstW, dstH)
+    val detected = GeometryProcessor.detectDocumentQuadFromLuma(luma, dstW, dstH, scratch.workspace)
     if (!detected.foundDocument || detected.confidence < 0.30f) return null
 
     val normalized = detected.quad.map { pt ->

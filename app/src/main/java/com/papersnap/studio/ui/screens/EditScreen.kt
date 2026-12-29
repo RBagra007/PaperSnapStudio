@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
@@ -40,7 +42,9 @@ import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -81,6 +85,7 @@ import androidx.compose.ui.unit.sp
 import com.papersnap.studio.core.EnhancementFilter
 import com.papersnap.studio.core.LocalAppStrings
 import com.papersnap.studio.core.OcrLanguage
+import com.papersnap.studio.core.PrivacyDetector
 import com.papersnap.studio.data.PageRepository
 import com.papersnap.studio.ui.PaperSnapUiState
 import com.papersnap.studio.ui.components.LocalSavedSignatures
@@ -112,6 +117,7 @@ fun EditScreen(
     onCrop: () -> Unit,
     onDetectCorners: () -> Unit,
     onOpenMarkup: () -> Unit = {},
+    onAutoMaskPrivacy: () -> Unit = {},
     onSplitBook: () -> Unit = {},
     onRevertCrop: () -> Unit,
     onOcrLanguageChange: (OcrLanguage) -> Unit = {},
@@ -131,6 +137,8 @@ fun EditScreen(
     val clipboard = LocalClipboardManager.current
     val signatures = LocalSavedSignatures.current
     var compareMode by remember { mutableStateOf(false) }
+    var holdOriginal by remember { mutableStateOf(false) }
+    var selectTextMode by remember { mutableStateOf(false) }
     var splitRatio by remember { mutableFloatStateOf(0.5f) }
 
     Column(
@@ -212,6 +220,33 @@ fun EditScreen(
                             }
                             Surface(
                                 modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .pointerInput(page.id) {
+                                        detectTapGestures(
+                                            onPress = {
+                                                holdOriginal = true
+                                                tryAwaitRelease()
+                                                holdOriginal = false
+                                            }
+                                        )
+                                    },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (holdOriginal) PaperSnapColors.MintSoft else PaperSnapColors.CardAlt,
+                                border = BorderStroke(1.dp, if (holdOriginal) PaperSnapColors.BrandGreen else PaperSnapColors.LineHairline)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Rounded.Visibility,
+                                        contentDescription = "Hold to view original",
+                                        tint = if (holdOriginal) PaperSnapColors.MintInk else PaperSnapColors.InkMuted,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                modifier = Modifier
                                     .padding(end = if (pinPreview) 4.dp else 4.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable { compareMode = !compareMode },
@@ -255,7 +290,38 @@ fun EditScreen(
                         modifier = Modifier.fillMaxWidth().height(previewBoxHeight).padding(previewPad),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (compareMode) {
+                        if (holdOriginal) {
+                            val rawOriginal = remember(page.id, page.rot) {
+                                page.copy(
+                                    filter = EnhancementFilter.ORIGINAL,
+                                    contrast = 100,
+                                    bright = 100,
+                                    saturation = 100,
+                                    sharpness = 0,
+                                    antiGlare = false,
+                                    annotations = emptyList()
+                                )
+                            }
+                            TransformedPageImage(
+                                page = rawOriginal,
+                                repository = repository,
+                                maxSide = 1000,
+                                modifier = Modifier.fillMaxWidth().height(previewImgHeight)
+                            )
+                            Surface(
+                                modifier = Modifier.align(Alignment.TopStart),
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xD9102B27)
+                            ) {
+                                Text(
+                                    "ORIGINAL",
+                                    color = Color.White,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        } else if (compareMode) {
                             BeforeAfterCompareView(
                                 page = page,
                                 repository = repository,
@@ -533,6 +599,7 @@ fun EditScreen(
                 }
 
                 // OCR text
+                val privacyFindings = remember(page.text) { PrivacyDetector.scanText(page.text) }
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -542,29 +609,108 @@ fun EditScreen(
                         Text("Recognized text / notes", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
                         if (page.text.isNotBlank()) {
                             Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable {
-                                        clipboard.setText(AnnotatedString(page.text))
-                                        onCopyText()
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(13.dp), tint = PaperSnapColors.BrandGreen)
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text("Copy", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.BrandGreen)
+                                Text(
+                                    text = if (selectTextMode) "Edit" else "Select",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PaperSnapColors.InkMuted,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { selectTextMode = !selectTextMode }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            clipboard.setText(AnnotatedString(page.text))
+                                            onCopyText()
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(13.dp), tint = PaperSnapColors.BrandGreen)
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text("Copy", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.BrandGreen)
+                                }
                             }
                         }
                     }
-                    OutlinedTextField(
-                        value = page.text,
-                        onValueChange = onTextChange,
-                        placeholder = { Text("OCR result or notes…", fontSize = 13.sp, color = PaperSnapColors.InkMuted) },
-                        modifier = Modifier.fillMaxWidth().height(110.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = textFieldColors()
-                    )
+                    if (privacyFindings.isNotEmpty()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFFFF7ED),
+                            border = BorderStroke(1.dp, Color(0xFFFDBA74))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.Security, contentDescription = null, tint = Color(0xFFC2410C), modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "${privacyFindings.size} sensitive item(s): ${privacyFindings.take(2).joinToString { it.maskedPreview }}",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF9A3412),
+                                        maxLines = 2
+                                    )
+                                }
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .clickable(onClick = onAutoMaskPrivacy),
+                                    color = Color(0xFFEA580C),
+                                    shape = RoundedCornerShape(7.dp)
+                                ) {
+                                    Text(
+                                        text = "Auto-Mask",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (selectTextMode && page.text.isNotBlank()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().height(110.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            color = PaperSnapColors.CardAlt,
+                            border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                        ) {
+                            Box(modifier = Modifier.verticalScroll(rememberScrollState()).padding(10.dp)) {
+                                SelectionContainer {
+                                    Text(
+                                        text = page.text,
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 18.sp,
+                                        color = PaperSnapColors.InkPrimary
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = page.text,
+                            onValueChange = onTextChange,
+                            placeholder = { Text("OCR result or notes…", fontSize = 13.sp, color = PaperSnapColors.InkMuted) },
+                            modifier = Modifier.fillMaxWidth().height(110.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = textFieldColors()
+                        )
+                    }
                     state.suggestedTitleForActiveDoc?.let { suggested ->
                         Surface(
                             modifier = Modifier

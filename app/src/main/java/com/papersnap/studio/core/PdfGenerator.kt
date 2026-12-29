@@ -1,6 +1,8 @@
 package com.papersnap.studio.core
 
 import java.io.ByteArrayOutputStream
+import java.io.FileInputStream
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -268,6 +270,289 @@ object PdfGenerator {
         out.write(trailer.toByteArray(Charsets.ISO_8859_1))
 
         return out.toByteArray()
+    }
+
+    /**
+     * Streams a PDF-1.4 document straight to [outputStream], reading at most one JPEG chunk
+     * (32 KB) into memory at a time. Returns the total number of bytes written.
+     */
+    fun generateToStream(
+        items: List<PdfFilePageImage>,
+        settings: PdfExportSettings,
+        outputStream: OutputStream,
+        userPassword: String? = null
+    ): Long {
+        require(items.isNotEmpty()) { "At least one page is required to export a PDF" }
+
+        val perSheet = settings.pagesPerSheet.count
+        val batches = items.chunked(perSheet)
+        val totalSheets = batches.size
+        val dateStamp = if (settings.addDateStamp) {
+            SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date())
+        } else {
+            ""
+        }
+        val baseW = if (settings.paperSize == PaperSize.LETTER) 612.0 else 595.28
+        val baseH = if (settings.paperSize == PaperSize.LETTER) 792.0 else 841.89
+
+        val encryptCtx = userPassword?.takeIf { it.isNotEmpty() }?.let { PdfEncryption.createContext(it) }
+        val encryptId = if (encryptCtx != null) 4 else null
+        var nextPlannedId = if (encryptId != null) 5 else 4
+
+        class SheetPlan(
+            val batch: List<PdfFilePageImage>,
+            val imageIds: List<Int>,
+            val contentId: Int,
+            val pageId: Int
+        )
+        val plans = batches.map { batch ->
+            val imgIds = batch.map { nextPlannedId++ }
+            val cId = nextPlannedId++
+            val pId = nextPlannedId++
+            SheetPlan(batch, imgIds, cId, pId)
+        }
+        val totalObjects = nextPlannedId - 1
+        val offsets = LongArray(totalObjects + 1)
+
+        var bytesWritten = 0L
+        fun writeRaw(data: ByteArray, length: Int = data.size) {
+            outputStream.write(data, 0, length)
+            bytesWritten += length
+        }
+        fun writeAscii(text: String) = writeRaw(text.toByteArray(Charsets.ISO_8859_1))
+
+        fun writePlainObject(id: Int, body: String) {
+            offsets[id] = bytesWritten
+            writeAscii("$id 0 obj\n$body\nendobj\n")
+        }
+
+        fun writeStreamBytes(id: Int, dictHeader: String, raw: ByteArray, trailingNewline: Boolean) {
+            offsets[id] = bytesWritten
+            val streamBytes = if (encryptCtx != null) {
+                PdfEncryption.encryptObjectData(encryptCtx, id, raw)
+            } else {
+                raw
+            }
+            writeAscii("$id 0 obj\n$dictHeader\nstream\n")
+            writeRaw(streamBytes)
+            if (trailingNewline) writeAscii("\n")
+            writeAscii("endstream\nendobj\n")
+        }
+
+        writeAscii("%PDF-1.4\n")
+        writeRaw(BINARY_COMMENT)
+
+        writePlainObject(1, "<< /Type /Catalog /Pages 2 0 R >>")
+        writePlainObject(
+            2,
+            "<< /Type /Pages /Count ${plans.size} /Kids [${plans.joinToString(" ") { "${it.pageId} 0 R" }}] >>"
+        )
+        writePlainObject(3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+        if (encryptCtx != null && encryptId != null) {
+            writePlainObject(encryptId, encryptCtx.encryptDict)
+        }
+
+        val inBuf = ByteArray(32 * 1024)
+        val encBuf = ByteArray(32 * 1024)
+        var globalImageIdx = 1
+
+        plans.forEachIndexed { sheetIndex, plan ->
+            val first = plan.batch.first()
+            require(first.width > 0 && first.height > 0) { "Page has invalid dimensions" }
+
+            var pageW = baseW
+            var pageH = baseH
+            if (perSheet == 1 && settings.paperSize == PaperSize.FIT_IMAGE) {
+                pageW = (first.width * 0.75).coerceAtLeast(16.0)
+                pageH = (first.height * 0.75).coerceAtLeast(16.0)
+            } else {
+                val effectiveOrient = when (settings.orientation) {
+                    PageOrientation.AUTO -> when {
+                        perSheet == 2 -> PageOrientation.LANDSCAPE
+                        first.width > first.height -> PageOrientation.LANDSCAPE
+                        else -> PageOrientation.PORTRAIT
+                    }
+                    else -> settings.orientation
+                }
+                if ((effectiveOrient == PageOrientation.LANDSCAPE && pageW < pageH) ||
+                    (effectiveOrient == PageOrientation.PORTRAIT && pageW > pageH)
+                ) {
+                    val tmp = pageW
+                    pageW = pageH
+                    pageH = tmp
+                }
+            }
+
+            val margin = min(settings.margin.points, min(pageW, pageH) * 0.25)
+            val cols: Int
+            val rows: Int
+            when (perSheet) {
+                2 -> {
+                    if (pageW >= pageH) { cols = 2; rows = 1 } else { cols = 1; rows = 2 }
+                }
+                4 -> { cols = 2; rows = 2 }
+                else -> { cols = 1; rows = 1 }
+            }
+
+            val gutter = if (perSheet > 1) 12.0 else 0.0
+            val cellW = ((pageW - 2.0 * margin - gutter * (cols - 1)) / cols).coerceAtLeast(1.0)
+            val cellH = ((pageH - 2.0 * margin - gutter * (rows - 1)) / rows).coerceAtLeast(1.0)
+
+            val xObjectRefs = mutableListOf<String>()
+            val contentBuilder = StringBuilder()
+            val sheetTexts = mutableListOf<String>()
+
+            plan.batch.forEachIndexed { cellIdx, item ->
+                val imageId = plan.imageIds[cellIdx]
+                val imName = "Im$globalImageIdx"
+                globalImageIdx++
+                val fileLen = item.jpegFile.length()
+                val header = "<< /Type /XObject /Subtype /Image /Width ${item.width} /Height ${item.height} " +
+                    "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode " +
+                    "/Length $fileLen >>"
+
+                offsets[imageId] = bytesWritten
+                writeAscii("$imageId 0 obj\n$header\nstream\n")
+                val streamEnc = encryptCtx?.let { PdfEncryption.createStreamEncryptor(it, imageId) }
+                FileInputStream(item.jpegFile).use { fis ->
+                    while (true) {
+                        val read = fis.read(inBuf)
+                        if (read <= 0) break
+                        if (streamEnc != null) {
+                            streamEnc.transform(inBuf, read, encBuf)
+                            writeRaw(encBuf, read)
+                        } else {
+                            writeRaw(inBuf, read)
+                        }
+                    }
+                }
+                writeAscii("\nendstream\nendobj\n")
+
+                xObjectRefs.add("/$imName $imageId 0 R")
+
+                val col = cellIdx % cols
+                val rowFromTop = cellIdx / cols
+                val cellX = margin + col * (cellW + gutter)
+                val cellY = pageH - margin - (rowFromTop + 1) * cellH - rowFromTop * gutter
+
+                val scale = min(cellW / item.width, cellH / item.height)
+                val drawW = item.width * scale
+                val drawH = item.height * scale
+                val drawX = cellX + (cellW - drawW) / 2.0
+                val drawY = cellY + (cellH - drawH) / 2.0
+
+                contentBuilder.append("q\n")
+                contentBuilder.append("${fmt(drawW)} 0 0 ${fmt(drawH)} ${fmt(drawX)} ${fmt(drawY)} cm\n")
+                contentBuilder.append("/$imName Do\n")
+                contentBuilder.append("Q\n")
+                if (item.text.isNotBlank()) sheetTexts.add(item.text)
+            }
+
+            appendOverlays(
+                contentBuilder = contentBuilder,
+                settings = settings,
+                sheetIndex = sheetIndex,
+                totalSheets = totalSheets,
+                pageW = pageW,
+                pageH = pageH,
+                dateStamp = dateStamp,
+                sheetTexts = sheetTexts
+            )
+
+            val contentBytes = contentBuilder.toString().toByteArray(Charsets.ISO_8859_1)
+            writeStreamBytes(
+                plan.contentId,
+                "<< /Length ${contentBytes.size} >>",
+                contentBytes,
+                trailingNewline = false
+            )
+            val pageDict = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmt(pageW)} ${fmt(pageH)}] " +
+                "/Resources << /XObject << ${xObjectRefs.joinToString(" ")} >> /Font << /F1 3 0 R >> >> " +
+                "/Contents ${plan.contentId} 0 R >>"
+            writePlainObject(plan.pageId, pageDict)
+        }
+
+        val xrefStart = bytesWritten
+        val trailer = StringBuilder().apply {
+            append("xref\n")
+            append("0 ${totalObjects + 1}\n")
+            append("0000000000 65535 f \n")
+            for (i in 1..totalObjects) {
+                append(String.format(Locale.US, "%010d 00000 n \n", offsets[i]))
+            }
+            append("trailer\n")
+            append("<< /Size ${totalObjects + 1} /Root 1 0 R")
+            if (encryptCtx != null && encryptId != null) {
+                append(" /Encrypt $encryptId 0 R /ID [<${encryptCtx.fileIdHex}> <${encryptCtx.fileIdHex}>]")
+            }
+            append(" >>\n")
+            append("startxref\n")
+            append("$xrefStart\n")
+            append("%%EOF")
+        }.toString()
+        writeAscii(trailer)
+        outputStream.flush()
+        return bytesWritten
+    }
+
+    private fun appendOverlays(
+        contentBuilder: StringBuilder,
+        settings: PdfExportSettings,
+        sheetIndex: Int,
+        totalSheets: Int,
+        pageW: Double,
+        pageH: Double,
+        dateStamp: String,
+        sheetTexts: List<String>
+    ) {
+        val cleanHeader = settings.headerText.trim()
+        if (cleanHeader.isNotEmpty() && cleanHeader.any { it.code in 0x21..0x7E }) {
+            val safe = escapePdfLiteral(cleanHeader.take(90))
+            contentBuilder.append("BT /F1 9 Tf 0.35 g 1 0 0 1 18 ${fmt((pageH - 14.0).coerceAtLeast(8.0))} Tm ($safe) Tj ET\n")
+        }
+
+        val footerParts = buildList {
+            val f = settings.footerText.trim()
+            if (f.isNotEmpty()) add(f.take(60))
+            if (dateStamp.isNotEmpty()) add(dateStamp)
+        }
+        if (footerParts.isNotEmpty()) {
+            val safe = escapePdfLiteral(footerParts.joinToString("  |  "))
+            contentBuilder.append("BT /F1 9 Tf 0.38 g 1 0 0 1 18 14 Tm ($safe) Tj ET\n")
+        }
+
+        if (settings.addPageNumbers) {
+            val label = "${sheetIndex + 1} / $totalSheets"
+            val labelX = if (footerParts.isEmpty()) {
+                (pageW / 2.0 - label.length * 2.5).coerceAtLeast(8.0)
+            } else {
+                (pageW - 18.0 - label.length * 5.2).coerceAtLeast(100.0)
+            }
+            contentBuilder.append("BT /F1 10 Tf 0.35 g 1 0 0 1 ${fmt(labelX)} 14 Tm ($label) Tj ET\n")
+        }
+
+        val wm = settings.watermarkText.trim()
+        if (wm.isNotEmpty() && wm.all { it.code in 0x20..0x7E }) {
+            val wmLabel = if (dateStamp.isNotEmpty()) "$wm · $dateStamp" else wm
+            val safeWm = escapePdfLiteral(wmLabel.take(48))
+            val fontSize = if (wmLabel.length > 22) 26 else 36
+            val tx = (pageW * 0.20).coerceAtLeast(24.0)
+            val ty = (pageH * 0.30).coerceAtLeast(48.0)
+            contentBuilder.append("q 0.72 g BT /F1 $fontSize Tf 0.819 0.574 -0.574 0.819 ${fmt(tx)} ${fmt(ty)} Tm ($safeWm) Tj ET Q\n")
+        }
+
+        if (settings.addTextLayer && sheetTexts.isNotEmpty()) {
+            val combined = sheetTexts.joinToString("\n\n")
+            val wrappedLines = wrapPdfText(combined, maxCharsPerLine = 90, maxTotalChars = 4000)
+            if (wrappedLines.isNotEmpty()) {
+                contentBuilder.append("BT /F1 8 Tf 3 Tr 10 TL 16 ${fmt((pageH - 24.0).coerceAtLeast(16.0))} Td\n")
+                wrappedLines.forEachIndexed { lineIdx, line ->
+                    if (lineIdx > 0) contentBuilder.append("T* ")
+                    contentBuilder.append("(${escapePdfLiteral(line)}) Tj\n")
+                }
+                contentBuilder.append("0 Tr ET\n")
+            }
+        }
     }
 
     internal fun escapePdfLiteral(input: String): String = buildString(input.length + 8) {

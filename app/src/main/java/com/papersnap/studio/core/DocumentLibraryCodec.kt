@@ -343,6 +343,9 @@ object DocumentLibraryCodec {
         put("lastBackupMillis", settings.lastBackupMillis)
         put("defaultSignatureId", settings.defaultSignatureId ?: JSONObject.NULL)
         put("defaultStampId", settings.defaultStampId ?: JSONObject.NULL)
+        put("activeScanProfile", settings.activeScanProfile.wireValue)
+        put("namingTemplate", settings.namingTemplate)
+        put("quickScanFolderId", settings.quickScanFolderId ?: JSONObject.NULL)
     }.toString()
 
     fun decodeSettings(jsonText: String): AppSettings = runCatching {
@@ -372,6 +375,11 @@ object DocumentLibraryCodec {
         } else {
             null
         }
+        val rawQuickFolder = if (o.has("quickScanFolderId") && !o.isNull("quickScanFolderId")) {
+            o.optString("quickScanFolderId").takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
         val useDeviceCred = o.optBoolean("useDeviceCredential", false)
         AppSettings(
             themeMode = ThemeMode.fromWire(o.optString("themeMode", "system")),
@@ -395,7 +403,11 @@ object DocumentLibraryCodec {
             backupReminderDays = o.optInt("backupReminderDays", 0).coerceIn(0, 365),
             lastBackupMillis = o.optLong("lastBackupMillis", 0L).coerceAtLeast(0L),
             defaultSignatureId = rawDefaultSig,
-            defaultStampId = rawDefaultStamp
+            defaultStampId = rawDefaultStamp,
+            activeScanProfile = ScanProfile.fromWire(o.optString("activeScanProfile", "general")),
+            namingTemplate = o.optString("namingTemplate", DocumentNamingHelper.DEFAULT_TEMPLATE)
+                .ifBlank { DocumentNamingHelper.DEFAULT_TEMPLATE },
+            quickScanFolderId = rawQuickFolder
         )
     }.getOrElse { AppSettings() }
 

@@ -71,24 +71,72 @@ object GeometryProcessor {
     }
 
     /**
-     * Fast direct Y-plane / grayscale detector suitable for real-time CameraX ImageAnalysis
-     * and still-photo corner initialization.
+     * Reusable scratch buffers for real-time CameraX edge detection so per-frame analysis
+     * avoids repeated ByteArray/FloatArray/IntArray allocations and GC stalls.
      */
-    fun detectDocumentQuadFromLuma(luma: ByteArray, width: Int, height: Int): QuadDetectionResult {
+    class QuadDetectionWorkspace {
+        internal var capacity: Int = 0
+        internal var blurTemp: IntArray = IntArray(0)
+        internal var smoothed: ByteArray = ByteArray(0)
+        internal var gxArr: FloatArray = FloatArray(0)
+        internal var gyArr: FloatArray = FloatArray(0)
+        internal var mags: FloatArray = FloatArray(0)
+        internal val hist: IntArray = IntArray(256)
+        internal var maskCapacity: Int = 0
+        internal var mask: BooleanArray = BooleanArray(0)
+        internal var visited: BooleanArray = BooleanArray(0)
+        internal var queue: IntArray = IntArray(0)
+
+        internal fun ensure(total: Int) {
+            if (capacity < total) {
+                blurTemp = IntArray(total)
+                smoothed = ByteArray(total)
+                gxArr = FloatArray(total)
+                gyArr = FloatArray(total)
+                mags = FloatArray(total)
+                capacity = total
+            }
+            hist.fill(0)
+        }
+
+        internal fun ensureMask(mTotal: Int) {
+            if (maskCapacity < mTotal) {
+                mask = BooleanArray(mTotal)
+                visited = BooleanArray(mTotal)
+                queue = IntArray(mTotal)
+                maskCapacity = mTotal
+            } else {
+                mask.fill(false, 0, mTotal)
+                visited.fill(false, 0, mTotal)
+            }
+        }
+    }
+
+    /**
+     * Fast direct Y-plane / grayscale detector suitable for real-time CameraX ImageAnalysis
+     * and still-photo corner initialization. Pass a thread-local [workspace] to avoid per-frame GC.
+     */
+    fun detectDocumentQuadFromLuma(
+        luma: ByteArray,
+        width: Int,
+        height: Int,
+        workspace: QuadDetectionWorkspace? = null
+    ): QuadDetectionResult {
         if (width < 24 || height < 24 || luma.size < width * height) {
             return QuadDetectionResult(defaultQuad(width.toDouble(), height.toDouble()), 0f, false)
         }
 
-        val smoothed = gaussianBlur5x5Separable(luma, width, height)
         val total = width * height
-        val gxArr = FloatArray(total)
-        val gyArr = FloatArray(total)
-        val mags = FloatArray(total)
+        workspace?.ensure(total)
+        val smoothed = gaussianBlur5x5Separable(luma, width, height, workspace)
+        val gxArr = workspace?.gxArr ?: FloatArray(total)
+        val gyArr = workspace?.gyArr ?: FloatArray(total)
+        val mags = workspace?.mags ?: FloatArray(total)
 
         val border = max(2, min(width, height) / 60)
         var sumMag = 0.0
         var countMag = 0
-        val hist = IntArray(256)
+        val hist = workspace?.hist ?: IntArray(256)
 
         for (y in border until height - border) {
             val row = y * width
@@ -158,22 +206,22 @@ object GeometryProcessor {
             if (mw >= 20 && mh >= 20) {
                 val tMain = otsu.threshold
                 // Bright document on darker desk (plus slightly relaxed threshold for corner shadows)
-                extractComponentQuad(smoothed, width, height, mw, mh, maskScale, tMain, keepBright = true)?.let {
+                extractComponentQuad(smoothed, width, height, mw, mh, maskScale, tMain, keepBright = true, workspace = workspace)?.let {
                     candidates.add(it)
                 }
                 val shiftedBright = (tMain - max(10, (otsu.lumaStd * 0.35).roundToInt())).coerceIn(12, 240)
                 if (abs(shiftedBright - tMain) >= 8) {
-                    extractComponentQuad(smoothed, width, height, mw, mh, maskScale, shiftedBright, keepBright = true)?.let {
+                    extractComponentQuad(smoothed, width, height, mw, mh, maskScale, shiftedBright, keepBright = true, workspace = workspace)?.let {
                         candidates.add(it)
                     }
                 }
                 // Dark document/ID card on lighter background
-                extractComponentQuad(smoothed, width, height, mw, mh, maskScale, tMain, keepBright = false)?.let {
+                extractComponentQuad(smoothed, width, height, mw, mh, maskScale, tMain, keepBright = false, workspace = workspace)?.let {
                     candidates.add(it)
                 }
                 val shiftedDark = (tMain + max(10, (otsu.lumaStd * 0.35).roundToInt())).coerceIn(15, 243)
                 if (abs(shiftedDark - tMain) >= 8) {
-                    extractComponentQuad(smoothed, width, height, mw, mh, maskScale, shiftedDark, keepBright = false)?.let {
+                    extractComponentQuad(smoothed, width, height, mw, mh, maskScale, shiftedDark, keepBright = false, workspace = workspace)?.let {
                         candidates.add(it)
                     }
                 }
@@ -337,9 +385,14 @@ object GeometryProcessor {
     )
 
     /** Fast separable 5-tap Gaussian blur (`[1, 4, 6, 4, 1] / 16`) for noise/grain suppression. */
-    private fun gaussianBlur5x5Separable(src: ByteArray, width: Int, height: Int): ByteArray {
-        val temp = IntArray(width * height)
-        val dst = ByteArray(width * height)
+    private fun gaussianBlur5x5Separable(
+        src: ByteArray,
+        width: Int,
+        height: Int,
+        workspace: QuadDetectionWorkspace? = null
+    ): ByteArray {
+        val temp = workspace?.blurTemp ?: IntArray(width * height)
+        val dst = workspace?.smoothed ?: ByteArray(width * height)
         for (y in 0 until height) {
             val row = y * width
             for (x in 0 until width) {
@@ -513,10 +566,12 @@ object GeometryProcessor {
         mh: Int,
         maskScale: Int,
         threshold: Int,
-        keepBright: Boolean
+        keepBright: Boolean,
+        workspace: QuadDetectionWorkspace? = null
     ): List<PointD>? {
         val mTotal = mw * mh
-        val mask = BooleanArray(mTotal)
+        workspace?.ensureMask(mTotal)
+        val mask = workspace?.mask ?: BooleanArray(mTotal)
         var fgCount = 0
         val half = maskScale / 2
         for (my in 0 until mh) {
@@ -536,8 +591,8 @@ object GeometryProcessor {
         val fgRatio = fgCount.toDouble() / mTotal
         if (fgRatio < 0.08 || fgRatio > 0.90) return null
 
-        val visited = BooleanArray(mTotal)
-        val queue = IntArray(mTotal)
+        val visited = workspace?.visited ?: BooleanArray(mTotal)
+        val queue = workspace?.queue ?: IntArray(mTotal)
         val borderPerimeter = 2 * (mw + mh) - 4
 
         var bestArea = 0

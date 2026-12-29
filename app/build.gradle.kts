@@ -12,8 +12,8 @@ android {
         applicationId = "com.papersnap.studio"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -21,10 +21,34 @@ android {
         }
     }
 
+    val releaseKeystorePath = System.getenv("KEYSTORE_PATH")
+    signingConfigs {
+        if (!releaseKeystorePath.isNullOrBlank() && file(releaseKeystorePath).exists()) {
+            create("release") {
+                storeFile = file(releaseKeystorePath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
+    flavorDimensions += "ocr"
+    productFlavors {
+        create("full") {
+            dimension = "ocr"
+        }
+        create("lite") {
+            dimension = "ocr"
+            versionNameSuffix = "-lite"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -95,12 +119,13 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    // Bundled on-device multi-language OCR (works completely offline without Play Services downloads)
+    // Core offline OCR models (included in both lite and full flavors: English/Latin + Hindi/Devanagari)
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")
-    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
-    implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
-    implementation("com.google.mlkit:text-recognition-korean:16.0.1")
+    // Additional CJK offline OCR models (bundled only in the full flavor to keep lite APK compact)
+    "fullImplementation"("com.google.mlkit:text-recognition-chinese:16.0.1")
+    "fullImplementation"("com.google.mlkit:text-recognition-japanese:16.0.1")
+    "fullImplementation"("com.google.mlkit:text-recognition-korean:16.0.1")
     // Bundled on-device QR & Barcode scanner
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
     // Offline password-protected PDF unlocking across Android 7-15 (API 24-35)

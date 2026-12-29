@@ -43,6 +43,34 @@ object PdfEncryption {
         return rc4(objKey, data)
     }
 
+    /** Creates a stateful RC4 encryptor for streaming object [objectId] in fixed-size chunks. */
+    fun createStreamEncryptor(ctx: EncryptContext, objectId: Int): StreamEncryptor =
+        StreamEncryptor(computeObjectKey(ctx.fileKey, objectId, generation = 0))
+
+    class StreamEncryptor internal constructor(key: ByteArray) {
+        private val s = IntArray(256) { it }
+        private var i = 0
+        private var j = 0
+
+        init {
+            var k = 0
+            for (idx in 0 until 256) {
+                k = (k + s[idx] + (key[idx % key.size].toInt() and 0xFF)) and 0xFF
+                val tmp = s[idx]; s[idx] = s[k]; s[k] = tmp
+            }
+        }
+
+        fun transform(input: ByteArray, length: Int, output: ByteArray) {
+            for (pos in 0 until length) {
+                i = (i + 1) and 0xFF
+                j = (j + s[i]) and 0xFF
+                val tmp = s[i]; s[i] = s[j]; s[j] = tmp
+                val keyByte = s[(s[i] + s[j]) and 0xFF]
+                output[pos] = ((input[pos].toInt() and 0xFF) xor keyByte).toByte()
+            }
+        }
+    }
+
     /** Verifies whether [candidatePassword] unlocks [ctx] (used in unit tests). */
     fun verifyUserPassword(candidatePassword: String, oEntry: ByteArray, uEntry: ByteArray, fileId: ByteArray): Boolean {
         val key = computeFileKey(candidatePassword, oEntry, PERMISSIONS, fileId)

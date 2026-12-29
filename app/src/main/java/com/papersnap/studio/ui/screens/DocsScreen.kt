@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.RestoreFromTrash
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -88,7 +90,9 @@ import com.papersnap.studio.core.DocumentLibraryCodec
 import com.papersnap.studio.core.DocumentSortOrder
 import com.papersnap.studio.core.LibraryFilter
 import com.papersnap.studio.core.LocalAppStrings
+import com.papersnap.studio.core.PrivacyDetector
 import com.papersnap.studio.core.SavedDocument
+import com.papersnap.studio.core.ScanProfile
 import com.papersnap.studio.core.SecurityLock
 import com.papersnap.studio.data.PageRepository
 import com.papersnap.studio.core.ExpiryReminderHelper
@@ -136,6 +140,10 @@ fun DocsScreen(
     onEmptyTrash: () -> Unit,
     onBulkMoveToFolder: (Set<String>) -> Unit = {},
     onBulkMerge: (Set<String>) -> Unit = {},
+    onBulkAddTag: (Set<String>, String) -> Unit = { _, _ -> },
+    onBulkOcr: (Set<String>) -> Unit = {},
+    onSelectScanProfile: (ScanProfile) -> Unit = {},
+    onSelectQuickScanFolder: (String?) -> Unit = {},
     onBulkToggleVaultLock: (Set<String>, Boolean) -> Unit = { _, _ -> },
     onBulkTrash: (Set<String>) -> Unit = {},
     onBulkRestore: (Set<String>) -> Unit = {},
@@ -149,6 +157,9 @@ fun DocsScreen(
     val totalPages = state.totalPagesAcrossLibrary
     val inTrash = state.libraryFilter == LibraryFilter.Trash
     val inVault = state.libraryFilter == LibraryFilter.Vault
+    var profileMenuOpen by remember { mutableStateOf(false) }
+    var bulkTagTargetIds by remember { mutableStateOf<Set<String>?>(null) }
+    var bulkTagDraft by remember { mutableStateOf("") }
     val usedTags = remember(state.documents) {
         state.documents.filter { !it.isTrashed && !it.isLocked }.flatMap { it.tags }.distinct().sorted()
     }
@@ -162,6 +173,52 @@ fun DocsScreen(
     val multiSelectMode = activeSelection.isNotEmpty()
     fun toggleDocSelection(docId: String) {
         selectedDocIds = if (docId in activeSelection) activeSelection - docId else activeSelection + docId
+    }
+
+    bulkTagTargetIds?.let { pendingIds ->
+        AlertDialog(
+            onDismissRequest = { bulkTagTargetIds = null; bulkTagDraft = "" },
+            containerColor = PaperSnapColors.CardWhite,
+            title = { Text("Add tag to ${pendingIds.size} doc(s)", fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = bulkTagDraft,
+                        onValueChange = { bulkTagDraft = it.take(24) },
+                        singleLine = true,
+                        placeholder = { Text("e.g. Bills, Tax, Work") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        DocumentLibraryCodec.suggestedTags.take(5).forEach { sug ->
+                            FolderChip(label = sug, selected = bulkTagDraft.equals(sug, ignoreCase = true), dotColor = null) {
+                                bulkTagDraft = sug
+                            }
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { bulkTagTargetIds = null; bulkTagDraft = "" }) {
+                    Text("Cancel", color = PaperSnapColors.InkPrimary)
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = PaperSnapColors.BrandGreen),
+                    enabled = bulkTagDraft.isNotBlank(),
+                    onClick = {
+                        onBulkAddTag(pendingIds, bulkTagDraft.trim())
+                        bulkTagTargetIds = null
+                        bulkTagDraft = ""
+                        selectedDocIds = emptySet()
+                    }
+                ) { Text("Apply Tag", color = Color.White, fontWeight = FontWeight.Bold) }
+            }
+        )
     }
 
     confirmBulkDeleteIds?.let { ids ->
@@ -202,6 +259,8 @@ fun DocsScreen(
                 },
                 onCancel = { selectedDocIds = emptySet() },
                 onMoveToFolder = { onBulkMoveToFolder(activeSelection); selectedDocIds = emptySet() },
+                onAddTag = { bulkTagTargetIds = activeSelection; bulkTagDraft = "" },
+                onRunOcr = { onBulkOcr(activeSelection); selectedDocIds = emptySet() },
                 onMerge = { onBulkMerge(activeSelection); selectedDocIds = emptySet() },
                 onVaultToggle = { onBulkToggleVaultLock(activeSelection, !inVault); selectedDocIds = emptySet() },
                 onTrash = { onBulkTrash(activeSelection); selectedDocIds = emptySet() },
@@ -299,6 +358,93 @@ fun DocsScreen(
                     Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(strings.newScan, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+                Box {
+                    val activeProfile = state.appSettings.activeScanProfile
+                    val targetFolderName = state.appSettings.quickScanFolderId
+                        ?.let { fid -> state.folders.firstOrNull { it.id == fid }?.name }
+                    val pillLabel = if (targetFolderName != null) {
+                        "${activeProfile.shortLabel} → $targetFolderName"
+                    } else {
+                        activeProfile.shortLabel
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { profileMenuOpen = true },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (activeProfile != ScanProfile.GENERAL || targetFolderName != null) PaperSnapColors.MintSoft else PaperSnapColors.CardWhite,
+                        border = BorderStroke(
+                            1.dp,
+                            if (activeProfile != ScanProfile.GENERAL || targetFolderName != null) PaperSnapColors.BrandGreen else PaperSnapColors.LineHairline
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Tune, contentDescription = "Scan profile", tint = PaperSnapColors.BrandGreen, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(pillLabel, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.MintInk, maxLines = 1)
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = profileMenuOpen,
+                        onDismissRequest = { profileMenuOpen = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("SCAN PROFILE", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = PaperSnapColors.InkMuted) },
+                            onClick = {},
+                            enabled = false
+                        )
+                        ScanProfile.entries.forEach { profile ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (profile == activeProfile) "✓ ${profile.label}" else profile.label,
+                                        fontWeight = if (profile == activeProfile) FontWeight.Bold else FontWeight.Normal,
+                                        fontSize = 13.sp
+                                    )
+                                },
+                                onClick = {
+                                    profileMenuOpen = false
+                                    onSelectScanProfile(profile)
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("TARGET FOLDER", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = PaperSnapColors.InkMuted) },
+                            onClick = {},
+                            enabled = false
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (state.appSettings.quickScanFolderId == null) "✓ Auto / Current view" else "Auto / Current view",
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                profileMenuOpen = false
+                                onSelectQuickScanFolder(null)
+                            }
+                        )
+                        state.folders.forEach { folder ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (state.appSettings.quickScanFolderId == folder.id) "✓ ${folder.name}" else folder.name,
+                                        fontSize = 13.sp
+                                    )
+                                },
+                                onClick = {
+                                    profileMenuOpen = false
+                                    onSelectQuickScanFolder(folder.id)
+                                }
+                            )
+                        }
+                    }
                 }
                 DocsQuickButton(Icons.Rounded.Badge, strings.idCard, onScanIdCard)
                 DocsQuickButton(Icons.Rounded.QrCodeScanner, strings.qrScan, onScanQr)
@@ -584,6 +730,7 @@ fun DocsScreen(
                         folderName = folder?.name,
                         folderColor = folder?.let { Color(it.colorHex) },
                         retentionDays = state.appSettings.autoEmptyTrashDays,
+                        searchQuery = state.searchQuery,
                         repository = repository,
                         onOpen = { if (multiSelectMode) toggleDocSelection(doc.id) else onOpenDocument(doc) },
                         onLongPress = {
@@ -672,6 +819,7 @@ private fun DocumentListItem(
     folderName: String?,
     folderColor: Color?,
     retentionDays: Int,
+    searchQuery: String = "",
     repository: PageRepository,
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
@@ -811,6 +959,23 @@ private fun DocumentListItem(
                             }
                             SmallMetaPill(exp.badgeText, bg, fg)
                         }
+                    }
+                }
+                if (searchQuery.isNotBlank()) {
+                    val snippet = remember(doc.pages, searchQuery) {
+                        doc.pages.firstNotNullOfOrNull { p ->
+                            PrivacyDetector.extractSnippet(p.text, searchQuery)
+                        }
+                    }
+                    if (snippet != null) {
+                        Text(
+                            text = "Match: $snippet",
+                            fontSize = 10.5.sp,
+                            color = PaperSnapColors.MintInk,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -1007,6 +1172,8 @@ private fun DocsSelectionActionBar(
     onToggleSelectAll: () -> Unit,
     onCancel: () -> Unit,
     onMoveToFolder: () -> Unit,
+    onAddTag: () -> Unit,
+    onRunOcr: () -> Unit,
     onMerge: () -> Unit,
     onVaultToggle: () -> Unit,
     onTrash: () -> Unit,
@@ -1054,6 +1221,8 @@ private fun DocsSelectionActionBar(
                     DocSelectionChip(Icons.Rounded.DeleteForever, "Delete forever", onDeleteForever, tint = Color(0xFFF97066))
                 } else {
                     DocSelectionChip(Icons.AutoMirrored.Rounded.DriveFileMove, "Folder", onMoveToFolder)
+                    DocSelectionChip(Icons.AutoMirrored.Rounded.Label, "Tag", onAddTag)
+                    DocSelectionChip(Icons.Rounded.DocumentScanner, "OCR", onRunOcr)
                     if (!inVault) {
                         DocSelectionChip(
                             icon = Icons.AutoMirrored.Rounded.MergeType,

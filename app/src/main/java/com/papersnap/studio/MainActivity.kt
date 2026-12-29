@@ -424,6 +424,11 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
     }
 
+    override fun onStop() {
+        super.onStop()
+        viewModel.flushLibrarySave()
+    }
+
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
         when (intent.action) {
@@ -439,6 +444,19 @@ class MainActivity : ComponentActivity() {
             }
             PaperSnapWidgetProvider.ACTION_SCAN_QR -> {
                 launchCamera(createNewDocument = true, scanMode = CameraScanMode.QR_SCAN)
+            }
+            Intent.ACTION_VIEW -> {
+                val uri = intent.data ?: return
+                val mime = intent.type?.takeIf { it.isNotBlank() }
+                    ?: contentResolver.getType(uri).orEmpty()
+                val name = resolveDisplayName(uri) ?: "Opened document"
+                if (mime == "application/pdf" || name.endsWith(".pdf", ignoreCase = true)) {
+                    contentResolver.openInputStream(uri)?.let { stream ->
+                        viewModel.importPdfFromStream(stream, name)
+                    }
+                } else if (mime.startsWith("image/")) {
+                    viewModel.addPhotosFromUris(listOf(uri), createNewDoc = true)
+                }
             }
             Intent.ACTION_SEND -> {
                 val type = intent.type.orEmpty()
@@ -1029,6 +1047,10 @@ private fun PaperSnapApp(
                                     onEmptyTrash = viewModel::requestEmptyTrash,
                                     onBulkMoveToFolder = viewModel::requestBulkMoveToFolder,
                                     onBulkMerge = viewModel::openMergeDialogWithSelection,
+                                    onBulkAddTag = viewModel::bulkAddTagToDocs,
+                                    onBulkOcr = viewModel::bulkRunOcrOnDocs,
+                                    onSelectScanProfile = viewModel::updateActiveScanProfile,
+                                    onSelectQuickScanFolder = viewModel::updateQuickScanFolder,
                                     onBulkToggleVaultLock = viewModel::bulkToggleVaultLock,
                                     onBulkTrash = viewModel::bulkTrashDocuments,
                                     onBulkRestore = viewModel::bulkRestoreDocuments,
@@ -1092,6 +1114,7 @@ private fun PaperSnapApp(
                                         onCrop = { viewModel.openCropModal(autoDetect = false) },
                                         onDetectCorners = { viewModel.openCropModal(autoDetect = true) },
                                         onOpenMarkup = viewModel::openMarkupDialog,
+                                        onAutoMaskPrivacy = viewModel::autoMaskPrivacyOnSelected,
                                         onSplitBook = viewModel::splitSelectedPageAsBook,
                                         onRevertCrop = viewModel::revertSelectedPageCrop,
                                         onOcrLanguageChange = viewModel::updateOcrLanguage,
@@ -1177,6 +1200,7 @@ private fun PaperSnapApp(
                             onCrop = { viewModel.openCropModal(autoDetect = false) },
                             onDetectCorners = { viewModel.openCropModal(autoDetect = true) },
                             onOpenMarkup = viewModel::openMarkupDialog,
+                            onAutoMaskPrivacy = viewModel::autoMaskPrivacyOnSelected,
                             onSplitBook = viewModel::splitSelectedPageAsBook,
                             onRevertCrop = viewModel::revertSelectedPageCrop,
                             onOcrLanguageChange = viewModel::updateOcrLanguage,
@@ -1242,6 +1266,10 @@ private fun PaperSnapApp(
                                 onEmptyTrash = viewModel::requestEmptyTrash,
                                 onBulkMoveToFolder = viewModel::requestBulkMoveToFolder,
                                 onBulkMerge = viewModel::openMergeDialogWithSelection,
+                                onBulkAddTag = viewModel::bulkAddTagToDocs,
+                                onBulkOcr = viewModel::bulkRunOcrOnDocs,
+                                onSelectScanProfile = viewModel::updateActiveScanProfile,
+                                onSelectQuickScanFolder = viewModel::updateQuickScanFolder,
                                 onBulkToggleVaultLock = viewModel::bulkToggleVaultLock,
                                 onBulkTrash = viewModel::bulkTrashDocuments,
                                 onBulkRestore = viewModel::bulkRestoreDocuments,
@@ -1748,8 +1776,13 @@ private fun PaperSnapApp(
             val defStampName = state.appSettings.defaultStampId?.let { id ->
                 stampItems.firstOrNull { it.id == id }?.name
             }
+            LaunchedEffect(Unit) {
+                viewModel.refreshStorageBreakdown()
+            }
             SettingsDialog(
                 settings = state.appSettings,
+                folders = state.folders,
+                storageBreakdown = state.storageBreakdown,
                 signaturesCount = sigItems.size,
                 stampsCount = stampItems.size,
                 defaultSignatureName = defSigName,
@@ -1760,6 +1793,11 @@ private fun PaperSnapApp(
                     }
                     viewModel.updateAppSettings(updated)
                 },
+                onSelectScanProfile = viewModel::updateActiveScanProfile,
+                onApplyNamingTemplateNow = viewModel::applyNamingTemplateToActiveDoc,
+                onCleanTempFiles = viewModel::cleanupTempFiles,
+                onCleanOriginalBackups = viewModel::cleanupOriginalBackups,
+                onEmptyTrash = viewModel::requestEmptyTrash,
                 onManageSignaturesAndStamps = viewModel::openSignatureManager,
                 onPickDefaultSaveFolder = onPickDefaultSaveFolder,
                 onRequestEncryptedBackup = { showBackupPasswordPrompt = true },

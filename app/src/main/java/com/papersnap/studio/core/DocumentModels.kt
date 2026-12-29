@@ -89,8 +89,23 @@ data class AppSettings(
     val backupReminderDays: Int = 0,
     val lastBackupMillis: Long = 0L,
     val defaultSignatureId: String? = null,
-    val defaultStampId: String? = null
+    val defaultStampId: String? = null,
+    val activeScanProfile: ScanProfile = ScanProfile.GENERAL,
+    val namingTemplate: String = DocumentNamingHelper.DEFAULT_TEMPLATE,
+    val quickScanFolderId: String? = null
 )
+
+data class StorageBreakdown(
+    val scanBytes: Long = 0L,
+    val originalBackupBytes: Long = 0L,
+    val signatureBytes: Long = 0L,
+    val tempBytes: Long = 0L,
+    val trashBytes: Long = 0L,
+    val originalBackupCount: Int = 0,
+    val trashDocCount: Int = 0
+) {
+    val totalBytes: Long get() = scanBytes + originalBackupBytes + signatureBytes + tempBytes
+}
 
 data class DocumentPage(
     val id: Long,
@@ -132,6 +147,13 @@ data class PdfExportSettings(
 
 data class PdfPageImage(
     val jpegBytes: ByteArray,
+    val width: Int,
+    val height: Int,
+    val text: String
+)
+
+data class PdfFilePageImage(
+    val jpegFile: java.io.File,
     val width: Int,
     val height: Int,
     val text: String

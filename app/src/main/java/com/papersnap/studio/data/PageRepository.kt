@@ -44,6 +44,7 @@ import com.papersnap.studio.core.IdCardSideMode
 import com.papersnap.studio.core.ImageFilterMath
 import com.papersnap.studio.core.MarkupCodec
 import com.papersnap.studio.core.PdfExportSettings
+import com.papersnap.studio.core.PdfFilePageImage
 import com.papersnap.studio.core.PdfGenerator
 import com.papersnap.studio.core.PdfPageImage
 import com.papersnap.studio.core.PointD
@@ -53,6 +54,7 @@ import com.papersnap.studio.core.QrTextLogFormatter
 import com.papersnap.studio.core.SavedDocument
 import com.papersnap.studio.core.SavedSignature
 import com.papersnap.studio.core.SignatureBackgroundRemover
+import com.papersnap.studio.core.StorageBreakdown
 import com.papersnap.studio.core.sanitizeFileName
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -98,7 +100,10 @@ class PageRepository(private val context: Context) {
     private val thumbCache = object : LruCache<String, Bitmap>(maxThumbCacheKb) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
-    private val signatureBitmapCache = LruCache<String, Bitmap>(24)
+    private val maxSigCacheKb = (Runtime.getRuntime().maxMemory() / 1024L / 32L).toInt().coerceIn(2048, 8192)
+    private val signatureBitmapCache = object : LruCache<String, Bitmap>(maxSigCacheKb) {
+        override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+    }
 
     fun pageFile(fileName: String): File = File(pagesDir, fileName)
     fun signatureFile(fileName: String): File = File(signaturesDir, fileName)
@@ -748,7 +753,7 @@ class PageRepository(private val context: Context) {
         }
         val file = pageFile(page.fileName)
         if (!file.exists()) return@withContext null
-        val bmp = decodeDownsampled(file, maxSide) ?: return@withContext null
+        val bmp = decodeDownsampled(file, maxSide, preferRgb565 = maxSide <= 720) ?: return@withContext null
         if (maxSide <= 1200) {
             thumbCache.put(key, bmp)
         }
@@ -1107,7 +1112,10 @@ class PageRepository(private val context: Context) {
         }
 
         val targetBytes = if (settings.targetMaxSizeKb > 0) settings.targetMaxSizeKb.toLong() * 1024L else 0L
-        var bestBytes: ByteArray? = null
+        val finalName = "${sanitizeFileName(settings.fileName)}.pdf"
+        val docExportDir = File(exportsDir, sanitizeFileName(documentId)).apply { mkdirs() }
+        val outFile = File(docExportDir, finalName)
+        val stageDir = File(exportsDir, "stage_${UUID.randomUUID()}").apply { mkdirs() }
 
         val attempts: List<Pair<Int, Int>> = if (targetBytes > 0L) {
             listOf(
@@ -1123,39 +1131,53 @@ class PageRepository(private val context: Context) {
             listOf(2200 to settings.qualityPercent.coerceIn(45, 100))
         }
 
-        for ((maxSide, quality) in attempts) {
-            val items = pages.map { page ->
-                val enhanced = loadEnhancedBitmap(
-                    page = page,
-                    maxSide = maxSide,
-                    signatures = signatures,
-                    watermarkText = nonAsciiWatermark
-                ) ?: throw IllegalStateException("Could not read ${page.name}")
-                val jpegStream = ByteArrayOutputStream()
-                // Fresh JPEG re-encode automatically strips EXIF camera/GPS metadata
-                enhanced.compress(Bitmap.CompressFormat.JPEG, quality, jpegStream)
-                val w = enhanced.width
-                val h = enhanced.height
-                enhanced.recycle()
-                PdfPageImage(
-                    jpegBytes = jpegStream.toByteArray(),
-                    width = w,
-                    height = h,
-                    text = page.text
-                )
+        try {
+            var writtenSize = 0L
+            for ((maxSide, quality) in attempts) {
+                val fileItems = ArrayList<PdfFilePageImage>(pages.size)
+                try {
+                    pages.forEachIndexed { idx, page ->
+                        val enhanced = loadEnhancedBitmap(
+                            page = page,
+                            maxSide = maxSide,
+                            signatures = signatures,
+                            watermarkText = nonAsciiWatermark
+                        ) ?: throw IllegalStateException("Could not read ${page.name}")
+                        val pageTmp = File(stageDir, "p_$idx.jpg")
+                        // Fresh JPEG re-encode automatically strips EXIF camera/GPS metadata
+                        pageTmp.outputStream().buffered().use { out ->
+                            enhanced.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                        }
+                        val w = enhanced.width
+                        val h = enhanced.height
+                        enhanced.recycle()
+                        fileItems.add(
+                            PdfFilePageImage(
+                                jpegFile = pageTmp,
+                                width = w,
+                                height = h,
+                                text = page.text
+                            )
+                        )
+                    }
+                    writtenSize = outFile.outputStream().buffered().use { pdfOut ->
+                        PdfGenerator.generateToStream(
+                            items = fileItems,
+                            settings = pdfSettingsForWriter,
+                            outputStream = pdfOut,
+                            userPassword = userPassword
+                        )
+                    }
+                } finally {
+                    fileItems.forEach { it.jpegFile.delete() }
+                }
+                if (targetBytes == 0L || writtenSize <= targetBytes) {
+                    break
+                }
             }
-            val candidate = PdfGenerator.generate(items, pdfSettingsForWriter, userPassword = userPassword)
-            bestBytes = candidate
-            if (targetBytes == 0L || candidate.size.toLong() <= targetBytes) {
-                break
-            }
+        } finally {
+            stageDir.deleteRecursively()
         }
-
-        val pdfBytes = bestBytes ?: error("PDF generation failed")
-        val finalName = "${sanitizeFileName(settings.fileName)}.pdf"
-        val docExportDir = File(exportsDir, sanitizeFileName(documentId)).apply { mkdirs() }
-        val outFile = File(docExportDir, finalName)
-        outFile.writeBytes(pdfBytes)
 
         ExportResult(
             fileName = finalName,
@@ -1252,79 +1274,173 @@ class PageRepository(private val context: Context) {
         file
     }
 
-    /** Creates an AES-256-GCM password-encrypted backup archive of the entire local library. */
+    /** Creates a streaming AES-256-GCM (`PSB2`) password-encrypted backup archive of the entire local library. */
     suspend fun createEncryptedBackupToStream(password: String, outputStream: OutputStream) = withContext(Dispatchers.IO) {
-        val zipOutBytes = ByteArrayOutputStream()
-        ZipOutputStream(zipOutBytes).use { zos ->
-            fun addFileIfExists(entryName: String, file: File) {
-                if (!file.exists()) return
-                zos.putNextEntry(ZipEntry(entryName))
-                file.inputStream().use { it.copyTo(zos) }
-                zos.closeEntry()
-            }
-            addFileIfExists("library.json", libraryFile)
-            addFileIfExists("settings.json", settingsFile)
-            addFileIfExists("signatures.json", signaturesFile)
-            addFileIfExists(QrTextLogFormatter.LOG_FILE_NAME, qrScansFile)
-            pagesDir.listFiles()?.forEach { pageFile ->
-                if (pageFile.isFile) {
-                    addFileIfExists("pages/${pageFile.name}", pageFile)
+        val tempZip = File(exportsDir, "backup_stage_${UUID.randomUUID()}.zip")
+        try {
+            ZipOutputStream(tempZip.outputStream().buffered()).use { zos ->
+                fun addFileIfExists(entryName: String, file: File) {
+                    if (!file.exists()) return
+                    zos.putNextEntry(ZipEntry(entryName))
+                    file.inputStream().buffered().use { it.copyTo(zos) }
+                    zos.closeEntry()
+                }
+                addFileIfExists("library.json", libraryFile)
+                addFileIfExists("settings.json", settingsFile)
+                addFileIfExists("signatures.json", signaturesFile)
+                addFileIfExists(QrTextLogFormatter.LOG_FILE_NAME, qrScansFile)
+                pagesDir.listFiles()?.forEach { pageFile ->
+                    if (pageFile.isFile) {
+                        addFileIfExists("pages/${pageFile.name}", pageFile)
+                    }
+                }
+                signaturesDir.listFiles()?.forEach { sigFile ->
+                    if (sigFile.isFile) {
+                        addFileIfExists("signatures/${sigFile.name}", sigFile)
+                    }
                 }
             }
-            signaturesDir.listFiles()?.forEach { sigFile ->
-                if (sigFile.isFile) {
-                    addFileIfExists("signatures/${sigFile.name}", sigFile)
-                }
+            tempZip.inputStream().buffered().use { zipIn ->
+                BackupCrypto.encryptStream(zipIn, password, outputStream.buffered())
             }
+        } finally {
+            tempZip.delete()
         }
-        val encrypted = BackupCrypto.encrypt(zipOutBytes.toByteArray(), password)
-        outputStream.write(encrypted)
-        outputStream.flush()
     }
 
-    /** Decrypts and restores an encrypted `.papersnap.backup` archive with zip-slip path safety. */
+    /** Decrypts and restores a `PSB2` (streaming) or legacy `PSB1` encrypted backup with zip-slip safety. */
     suspend fun restoreEncryptedBackupFromStream(inputStream: InputStream, password: String): Int = withContext(Dispatchers.IO) {
-        val raw = inputStream.readBytes()
-        val zipBytes = BackupCrypto.decrypt(raw, password)
+        val tempZip = File(exportsDir, "restore_stage_${UUID.randomUUID()}.zip")
         val canonicalPagesRoot = pagesDir.canonicalPath
         val canonicalSigsRoot = signaturesDir.canonicalPath
         var restoredEntries = 0
-        ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-                val name = entry.name
-                when {
-                    name == "library.json" -> libraryFile.writeBytes(zis.readBytes())
-                    name == "settings.json" -> settingsFile.writeBytes(zis.readBytes())
-                    name == "signatures.json" -> signaturesFile.writeBytes(zis.readBytes())
-                    name == QrTextLogFormatter.LOG_FILE_NAME -> qrScansFile.writeBytes(zis.readBytes())
-                    name.startsWith("pages/") && !entry.isDirectory -> {
-                        val fileName = name.removePrefix("pages/").substringAfterLast('/')
-                        if (fileName.isNotBlank()) {
-                            val target = File(pagesDir, fileName)
-                            if (target.canonicalPath.startsWith(canonicalPagesRoot)) {
-                                target.writeBytes(zis.readBytes())
-                                restoredEntries++
-                            }
-                        }
-                    }
-                    name.startsWith("signatures/") && !entry.isDirectory -> {
-                        val fileName = name.removePrefix("signatures/").substringAfterLast('/')
-                        if (fileName.isNotBlank()) {
-                            val target = File(signaturesDir, fileName)
-                            if (target.canonicalPath.startsWith(canonicalSigsRoot)) {
-                                target.writeBytes(zis.readBytes())
-                            }
-                        }
-                    }
-                }
-                zis.closeEntry()
-                entry = zis.nextEntry
+        try {
+            tempZip.outputStream().buffered().use { zipOut ->
+                BackupCrypto.decryptStream(inputStream.buffered(), password, zipOut)
             }
+            ZipInputStream(tempZip.inputStream().buffered()).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    val name = entry.name
+                    when {
+                        name == "library.json" -> libraryFile.outputStream().use { zis.copyTo(it) }
+                        name == "settings.json" -> settingsFile.outputStream().use { zis.copyTo(it) }
+                        name == "signatures.json" -> signaturesFile.outputStream().use { zis.copyTo(it) }
+                        name == QrTextLogFormatter.LOG_FILE_NAME -> qrScansFile.outputStream().use { zis.copyTo(it) }
+                        name.startsWith("pages/") && !entry.isDirectory -> {
+                            val fileName = name.removePrefix("pages/").substringAfterLast('/')
+                            if (fileName.isNotBlank()) {
+                                val target = File(pagesDir, fileName)
+                                if (target.canonicalPath.startsWith(canonicalPagesRoot)) {
+                                    target.outputStream().buffered().use { zis.copyTo(it) }
+                                    restoredEntries++
+                                }
+                            }
+                        }
+                        name.startsWith("signatures/") && !entry.isDirectory -> {
+                            val fileName = name.removePrefix("signatures/").substringAfterLast('/')
+                            if (fileName.isNotBlank()) {
+                                val target = File(signaturesDir, fileName)
+                                if (target.canonicalPath.startsWith(canonicalSigsRoot)) {
+                                    target.outputStream().buffered().use { zis.copyTo(it) }
+                                }
+                            }
+                        }
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+        } finally {
+            tempZip.delete()
         }
         thumbCache.evictAll()
         signatureBitmapCache.evictAll()
         restoredEntries
+    }
+
+    /** Computes local storage usage broken down by active scans, original backups, signatures, temp caches, and Trash. */
+    suspend fun analyzeStorage(documents: List<SavedDocument>): StorageBreakdown = withContext(Dispatchers.IO) {
+        val originalNames = mutableSetOf<String>()
+        val trashedFileNames = mutableSetOf<String>()
+        var trashDocs = 0
+        documents.forEach { doc ->
+            if (doc.isTrashed) trashDocs++
+            doc.pages.forEach { page ->
+                page.originalFileName?.takeIf { it.isNotBlank() && it != page.fileName }?.let { orig ->
+                    originalNames.add(orig)
+                    if (doc.isTrashed) trashedFileNames.add(orig)
+                }
+                if (doc.isTrashed) trashedFileNames.add(page.fileName)
+            }
+        }
+
+        var scanBytes = 0L
+        var origBytes = 0L
+        var origCount = 0
+        var trashBytes = 0L
+        pagesDir.listFiles()?.forEach { f ->
+            if (!f.isFile) return@forEach
+            val len = f.length()
+            if (f.name in trashedFileNames) trashBytes += len
+            if (f.name in originalNames) {
+                origBytes += len
+                origCount++
+            } else {
+                scanBytes += len
+            }
+        }
+
+        val sigBytes = signaturesDir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+        val tempBytes = directorySize(tempPdfDir) + directorySize(cameraDir) + directorySize(exportsDir)
+
+        StorageBreakdown(
+            scanBytes = scanBytes,
+            originalBackupBytes = origBytes,
+            signatureBytes = sigBytes,
+            tempBytes = tempBytes,
+            trashBytes = trashBytes,
+            originalBackupCount = origCount,
+            trashDocCount = trashDocs
+        )
+    }
+
+    /** Removes cached temp PDFs, camera captures, and staged exports. Returns bytes reclaimed. */
+    suspend fun cleanupTempFiles(): Long = withContext(Dispatchers.IO) {
+        val freed = directorySize(tempPdfDir) + directorySize(cameraDir) + directorySize(exportsDir)
+        listOf(tempPdfDir, cameraDir, exportsDir).forEach { dir ->
+            dir.listFiles()?.forEach { it.deleteRecursively() }
+        }
+        freed
+    }
+
+    /** Removes pre-crop original backup JPEGs while preserving active cropped pages. */
+    suspend fun cleanupOriginalBackups(documents: List<SavedDocument>): Pair<List<SavedDocument>, Long> =
+        withContext(Dispatchers.IO) {
+            var freed = 0L
+            val activeFileNames = documents.flatMap { it.pages }.map { it.fileName }.toSet()
+            val updatedDocs = documents.map { doc ->
+                val updatedPages = doc.pages.map { page ->
+                    val orig = page.originalFileName
+                    if (orig != null && orig != page.fileName && orig !in activeFileNames) {
+                        val file = pageFile(orig)
+                        if (file.exists()) {
+                            freed += file.length()
+                            file.delete()
+                        }
+                        page.copy(originalFileName = null)
+                    } else {
+                        page
+                    }
+                }
+                doc.copy(pages = updatedPages)
+            }
+            updatedDocs to freed
+        }
+
+    private fun directorySize(dir: File): Long {
+        if (!dir.exists()) return 0L
+        return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
     }
 
     fun printPdfFile(activityContext: Context, absolutePath: String, jobName: String) {
@@ -1492,13 +1608,16 @@ class PageRepository(private val context: Context) {
         return bitmap
     }
 
-    private fun decodeDownsampled(file: File, maxSide: Int): Bitmap? {
+    private fun decodeDownsampled(file: File, maxSide: Int, preferRgb565: Boolean = false): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
         val opts = BitmapFactory.Options().apply {
             inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxSide)
+            if (preferRgb565) {
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
         }
         return BitmapFactory.decodeFile(file.absolutePath, opts)
     }

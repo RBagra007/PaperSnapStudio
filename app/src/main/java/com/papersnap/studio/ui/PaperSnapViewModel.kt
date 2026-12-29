@@ -7,9 +7,11 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import android.speech.tts.TextToSpeech
+import com.papersnap.studio.core.AnnotationType
 import com.papersnap.studio.core.AppSettings
 import com.papersnap.studio.core.DocumentFolder
 import com.papersnap.studio.core.DocumentLibraryCodec
+import com.papersnap.studio.core.DocumentNamingHelper
 import com.papersnap.studio.core.DocumentPage
 import com.papersnap.studio.core.DocumentSortOrder
 import com.papersnap.studio.core.EnhancementFilter
@@ -34,15 +36,19 @@ import com.papersnap.studio.core.PagesPerSheet
 import com.papersnap.studio.core.PaperSize
 import com.papersnap.studio.core.PdfExportSettings
 import com.papersnap.studio.core.PointD
+import com.papersnap.studio.core.PrivacyDetector
 import com.papersnap.studio.core.QuadDetectionResult
 import com.papersnap.studio.core.QrTextLogFormatter
 import com.papersnap.studio.core.ReceiptExtractor
 import com.papersnap.studio.core.SavedDocument
 import com.papersnap.studio.core.SavedSignature
+import com.papersnap.studio.core.ScanProfile
 import com.papersnap.studio.core.SecurityLock
 import com.papersnap.studio.core.SignatureKind
+import com.papersnap.studio.core.StorageBreakdown
 import com.papersnap.studio.core.sanitizeFileName
 import com.papersnap.studio.data.OcrEngine
+import com.papersnap.studio.data.OcrLineBox
 import com.papersnap.studio.data.PageRepository
 import com.papersnap.studio.reminders.ReminderScheduler
 import com.papersnap.studio.ui.components.CameraScanMode
@@ -200,6 +206,7 @@ data class PaperSnapUiState(
     val saveMultipleFilesRequest: SaveMultipleFilesRequest? = null,
     val printPdfRequest: PrintPdfRequest? = null,
     val showNotice: Boolean = true,
+    val storageBreakdown: StorageBreakdown = StorageBreakdown(),
     val busyMessage: String? = null,
     val toastMessage: String? = null,
     val loaded: Boolean = false
@@ -265,6 +272,7 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
     private var cropQueuePos: Int = 0
     private val undoStacks = mutableMapOf<Long, ArrayDeque<DocumentPage>>()
     private val redoStacks = mutableMapOf<Long, ArrayDeque<DocumentPage>>()
+    private val ocrLineBoxesByPage = mutableMapOf<Long, List<OcrLineBox>>()
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var pendingVaultFilter = false
@@ -354,9 +362,21 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
     private fun scheduleLibrarySave() {
         saveJob?.cancel()
         saveJob = viewModelScope.launch {
-            delay(180)
+            delay(350)
             val snap = _uiState.value
             repository.saveLibrary(snap.documents, snap.activeDocumentId, snap.folders)
+        }
+    }
+
+    fun flushLibrarySave() {
+        val hadPending = saveJob?.isActive == true
+        saveJob?.cancel()
+        saveJob = null
+        if (hadPending || _uiState.value.loaded) {
+            val snap = _uiState.value
+            viewModelScope.launch {
+                repository.saveLibrary(snap.documents, snap.activeDocumentId, snap.folders)
+            }
         }
     }
 
@@ -387,6 +407,41 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         )
     }
 
+    private fun buildNewDocument(title: String, now: Long): SavedDocument {
+        val snap = _uiState.value
+        val settings = snap.appSettings
+        val profile = settings.activeScanProfile
+        val viewFolderId = (snap.libraryFilter as? LibraryFilter.Folder)?.folderId
+        val resolvedFolderId = (settings.quickScanFolderId ?: viewFolderId ?: profile.suggestedFolderId)
+            ?.takeIf { fid -> snap.folders.any { it.id == fid } }
+        val categoryLabel = resolvedFolderId
+            ?.let { fid -> snap.folders.firstOrNull { it.id == fid }?.name }
+            ?: profile.shortLabel
+        val formattedFileName = DocumentNamingHelper.formatFileName(
+            template = settings.namingTemplate,
+            title = title,
+            category = categoryLabel,
+            sequenceNumber = snap.documents.size + 1,
+            nowMillis = now
+        )
+        val initialTags = listOfNotNull(profile.suggestedTag)
+        return SavedDocument(
+            id = UUID.randomUUID().toString(),
+            title = title,
+            pages = emptyList(),
+            selectedPageId = null,
+            nextPageId = 1L,
+            pdfSettings = PdfExportSettings(
+                fileName = formattedFileName,
+                targetMaxSizeKb = profile.targetMaxSizeKb
+            ),
+            createdAtMillis = now,
+            updatedAtMillis = now,
+            folderId = resolvedFolderId,
+            tags = initialTags
+        )
+    }
+
     private fun ensureActiveDocument(preferredTitle: String? = null): String {
         val currentId = _uiState.value.activeDocumentId
         if (currentId != null && _uiState.value.documents.any { it.id == currentId && !it.isTrashed }) {
@@ -395,18 +450,7 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         val now = System.currentTimeMillis()
         val pattern = _uiState.value.appSettings.namingDatePattern
         val title = preferredTitle?.ifBlank { null } ?: DocumentLibraryCodec.defaultScanTitle(now, pattern)
-        val activeFolderId = (_uiState.value.libraryFilter as? LibraryFilter.Folder)?.folderId
-        val doc = SavedDocument(
-            id = UUID.randomUUID().toString(),
-            title = title,
-            pages = emptyList(),
-            selectedPageId = null,
-            nextPageId = 1L,
-            pdfSettings = PdfExportSettings(fileName = sanitizeFileName(title)),
-            createdAtMillis = now,
-            updatedAtMillis = now,
-            folderId = activeFolderId
-        )
+        val doc = buildNewDocument(title, now)
         nextPageId = 1L
         _uiState.update { state ->
             state.copy(
@@ -427,18 +471,7 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         val now = System.currentTimeMillis()
         val pattern = _uiState.value.appSettings.namingDatePattern
         val cleanTitle = title.trim().ifBlank { DocumentLibraryCodec.defaultScanTitle(now, pattern) }
-        val activeFolderId = (_uiState.value.libraryFilter as? LibraryFilter.Folder)?.folderId
-        val doc = SavedDocument(
-            id = UUID.randomUUID().toString(),
-            title = cleanTitle,
-            pages = emptyList(),
-            selectedPageId = null,
-            nextPageId = 1L,
-            pdfSettings = PdfExportSettings(fileName = sanitizeFileName(cleanTitle)),
-            createdAtMillis = now,
-            updatedAtMillis = now,
-            folderId = activeFolderId
-        )
+        val doc = buildNewDocument(cleanTitle, now)
         nextPageId = 1L
         _uiState.update { state ->
             val synced = state.withActiveSynced(touchTimestamp = false)
@@ -1760,18 +1793,26 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
                 val bitmap = repository.loadEnhancedBitmap(page, maxSide = 1800, signatures = sigMap)
                     ?: error("Could not load page image")
                 try {
-                    OcrEngine.recognizeText(bitmap, language = lang)
+                    OcrEngine.recognizeWithBoxes(bitmap, language = lang)
                 } finally {
                     bitmap.recycle()
                 }
-            }.onSuccess { text ->
+            }.onSuccess { result ->
+                val text = result.text
+                ocrLineBoxesByPage[page.id] = result.lines
+                val note = result.fallbackNote
                 _uiState.update { state ->
                     val updated = state.pages.map { if (it.id == page.id) it.copy(text = text) else it }
+                    val statusMsg = when {
+                        note != null -> note
+                        text.isNotBlank() -> "Text recognized offline (${lang.label}). Review before exporting."
+                        else -> "No readable text detected."
+                    }
                     state.copy(
                         pages = updated,
                         ocrBusy = false,
-                        ocrStatus = if (text.isNotBlank()) "Text recognized offline (${lang.label}). Review before exporting." else "No readable text detected.",
-                        toastMessage = if (text.isNotBlank()) "OCR completed" else "No text detected"
+                        ocrStatus = statusMsg,
+                        toastMessage = note ?: if (text.isNotBlank()) "OCR completed" else "No text detected"
                     ).withActiveSynced(touchTimestamp = true, clearExportedPdf = true)
                 }
                 scheduleLibrarySave()
@@ -1798,22 +1839,29 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
                 it.copy(ocrBusy = true, ocrStatus = "Batch OCR 1 / ${pagesSnapshot.size} (${lang.label})…")
             }
             val results = mutableMapOf<Long, String>()
+            var fallbackNote: String? = null
             var readableCount = 0
             pagesSnapshot.forEachIndexed { idx, p ->
                 _uiState.update {
                     it.copy(ocrStatus = "Batch OCR ${idx + 1} / ${pagesSnapshot.size} (${lang.label})…")
                 }
-                val text = runCatching {
+                val res = runCatching {
                     val bitmap = repository.loadEnhancedBitmap(p, maxSide = 1600, signatures = sigMap)
-                        ?: return@runCatching ""
+                        ?: return@runCatching null
                     try {
-                        OcrEngine.recognizeText(bitmap, language = lang)
+                        OcrEngine.recognizeWithBoxes(bitmap, language = lang)
                     } finally {
                         bitmap.recycle()
                     }
-                }.getOrDefault("")
-                if (text.isNotBlank()) readableCount++
-                results[p.id] = text
+                }.getOrNull()
+                if (res != null) {
+                    ocrLineBoxesByPage[p.id] = res.lines
+                    if (res.fallbackNote != null) fallbackNote = res.fallbackNote
+                    if (res.text.isNotBlank()) readableCount++
+                    results[p.id] = res.text
+                } else {
+                    results[p.id] = ""
+                }
             }
             _uiState.update { state ->
                 val updated = state.pages.map { p ->
@@ -1823,8 +1871,9 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
                 state.copy(
                     pages = updated,
                     ocrBusy = false,
-                    ocrStatus = "Batch OCR done: text found on $readableCount / ${pagesSnapshot.size} page(s) (${lang.label}).",
-                    toastMessage = "OCR completed ($readableCount/${pagesSnapshot.size} pages)"
+                    ocrStatus = fallbackNote
+                        ?: "Batch OCR done: text found on $readableCount / ${pagesSnapshot.size} page(s) (${lang.label}).",
+                    toastMessage = fallbackNote ?: "OCR completed ($readableCount/${pagesSnapshot.size} pages)"
                 ).withActiveSynced(touchTimestamp = true, clearExportedPdf = true)
             }
             scheduleLibrarySave()
@@ -3477,5 +3526,238 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
                 _uiState.update { it.copy(busyMessage = null, toastMessage = "Invalid project file") }
             }
         }
+    }
+
+    // --- Efficiency Pack: Profiles, Smart Naming, Storage Cleanup, Privacy Mask, Bulk Ops ---
+
+    fun updateActiveScanProfile(profile: ScanProfile) {
+        val current = _uiState.value.appSettings
+        val nextFolder = profile.suggestedFolderId
+            ?.takeIf { fid -> _uiState.value.folders.any { it.id == fid } }
+            ?: current.quickScanFolderId
+        updateAppSettings(
+            current.copy(
+                activeScanProfile = profile,
+                defaultFilter = profile.defaultFilter,
+                quickScanFolderId = nextFolder
+            )
+        )
+        _uiState.update { it.copy(toastMessage = "Profile: ${profile.label}") }
+    }
+
+    fun updateNamingTemplate(template: String) {
+        val clean = template.trim().ifBlank { DocumentNamingHelper.DEFAULT_TEMPLATE }
+        updateAppSettings(_uiState.value.appSettings.copy(namingTemplate = clean))
+    }
+
+    fun updateQuickScanFolder(folderId: String?) {
+        val valid = folderId?.takeIf { fid -> _uiState.value.folders.any { it.id == fid } }
+        updateAppSettings(_uiState.value.appSettings.copy(quickScanFolderId = valid))
+    }
+
+    fun applyNamingTemplateToActiveDoc() {
+        val snap = _uiState.value
+        val doc = snap.activeDocument ?: return
+        val category = doc.folderId?.let { fid -> snap.folders.firstOrNull { it.id == fid }?.name }
+            ?: snap.appSettings.activeScanProfile.shortLabel
+        val combinedText = snap.pages.joinToString("\n") { it.text }
+        val formatted = DocumentNamingHelper.formatFileName(
+            template = snap.appSettings.namingTemplate,
+            title = doc.title,
+            category = category,
+            ocrText = combinedText,
+            sequenceNumber = snap.documents.indexOfFirst { it.id == doc.id }.coerceAtLeast(0) + 1
+        )
+        updatePdfSettings { it.copy(fileName = formatted) }
+        _uiState.update { it.copy(toastMessage = "Filename updated: $formatted") }
+    }
+
+    fun refreshStorageBreakdown() {
+        val docs = _uiState.value.documents
+        viewModelScope.launch {
+            val stats = repository.analyzeStorage(docs)
+            _uiState.update { it.copy(storageBreakdown = stats) }
+        }
+    }
+
+    fun cleanupTempFiles() {
+        viewModelScope.launch {
+            val freed = repository.cleanupTempFiles()
+            val stats = repository.analyzeStorage(_uiState.value.documents)
+            _uiState.update {
+                it.copy(
+                    storageBreakdown = stats,
+                    toastMessage = if (freed > 0L) "Cleaned ${formatBytesShort(freed)} of temp files" else "Temp cache already clean"
+                )
+            }
+        }
+    }
+
+    fun cleanupOriginalBackups() {
+        viewModelScope.launch {
+            val (updatedDocs, freed) = repository.cleanupOriginalBackups(_uiState.value.documents)
+            val stats = repository.analyzeStorage(updatedDocs)
+            _uiState.update { state ->
+                val activeId = state.activeDocumentId
+                val updatedPages = updatedDocs.firstOrNull { it.id == activeId }?.pages ?: state.pages
+                state.copy(
+                    documents = updatedDocs,
+                    pages = updatedPages,
+                    storageBreakdown = stats,
+                    toastMessage = if (freed > 0L) "Freed ${formatBytesShort(freed)} from original backups" else "No unused original backups"
+                )
+            }
+            scheduleLibrarySave()
+        }
+    }
+
+    fun autoMaskPrivacyOnSelected() {
+        val snap = _uiState.value
+        val page = snap.selectedPage ?: return
+        if (snap.ocrBusy) return
+        val lang = snap.appSettings.ocrLanguage
+        val sigMap = snap.signaturesMap
+        viewModelScope.launch {
+            _uiState.update { it.copy(busyMessage = "Scanning for sensitive data…") }
+            val result = runCatching {
+                val cachedBoxes = ocrLineBoxesByPage[page.id]
+                val lines = if (!cachedBoxes.isNullOrEmpty() && page.text.isNotBlank()) {
+                    cachedBoxes
+                } else {
+                    val bitmap = repository.loadEnhancedBitmap(page, maxSide = 1800, signatures = sigMap)
+                        ?: error("Could not load page image")
+                    val scan = try {
+                        OcrEngine.recognizeWithBoxes(bitmap, language = lang)
+                    } finally {
+                        bitmap.recycle()
+                    }
+                    ocrLineBoxesByPage[page.id] = scan.lines
+                    if (page.text.isBlank() && scan.text.isNotBlank()) {
+                        _uiState.update { st ->
+                            val updated = st.pages.map { if (it.id == page.id) it.copy(text = scan.text) else it }
+                            st.copy(pages = updated).withActiveSynced(touchTimestamp = false)
+                        }
+                    }
+                    scan.lines
+                }
+                val combinedText = page.text.ifBlank { lines.joinToString("\n") { it.text } }
+                val findings = PrivacyDetector.scanText(combinedText)
+                if (findings.isEmpty()) return@runCatching 0
+                val matchingLines = lines.filter { PrivacyDetector.containsSensitiveValue(it.text, findings) }
+                if (matchingLines.isEmpty()) return@runCatching -1
+
+                val newMasks = matchingLines.map { line ->
+                    PageAnnotation(
+                        id = "pii_${UUID.randomUUID().toString().take(8)}",
+                        type = AnnotationType.REDACT_BLUR,
+                        left = (line.left - 0.01f).coerceIn(0f, 1f),
+                        top = (line.top - 0.008f).coerceIn(0f, 1f),
+                        right = (line.right + 0.01f).coerceIn(0f, 1f),
+                        bottom = (line.bottom + 0.008f).coerceIn(0f, 1f)
+                    )
+                }
+                updateSelected(recordHistory = true) { current ->
+                    val existing = current.annotations
+                    val deduped = newMasks.filterNot { candidate ->
+                        existing.any { ex ->
+                            ex.type == AnnotationType.REDACT_BLUR &&
+                                kotlin.math.abs(ex.left - candidate.left) < 0.02f &&
+                                kotlin.math.abs(ex.top - candidate.top) < 0.02f
+                        }
+                    }
+                    current.copy(annotations = existing + deduped)
+                }
+                newMasks.size
+            }
+            result.onSuccess { count ->
+                val msg = when {
+                    count > 0 -> "Masked $count sensitive line(s) with blur box"
+                    count == 0 -> "No sensitive IDs, cards, phones, or emails found"
+                    else -> "Sensitive text found, but bounding boxes unavailable — draw blur box in Markup"
+                }
+                _uiState.update { it.copy(busyMessage = null, toastMessage = msg) }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(busyMessage = null, toastMessage = "Privacy scan failed: ${err.message ?: "error"}")
+                }
+            }
+        }
+    }
+
+    fun bulkAddTagToDocs(docIds: Set<String>, rawTag: String) {
+        val tag = rawTag.trim().take(24)
+        if (docIds.isEmpty() || tag.isEmpty()) return
+        _uiState.update { state ->
+            val updatedDocs = state.documents.map { doc ->
+                if (doc.id in docIds && doc.tags.none { it.equals(tag, ignoreCase = true) }) {
+                    doc.copy(tags = doc.tags + tag, updatedAtMillis = System.currentTimeMillis())
+                } else {
+                    doc
+                }
+            }
+            state.copy(
+                documents = updatedDocs,
+                toastMessage = "Added tag \"$tag\" to ${docIds.size} doc(s)"
+            )
+        }
+        scheduleLibrarySave()
+    }
+
+    fun bulkRunOcrOnDocs(docIds: Set<String>) {
+        if (docIds.isEmpty() || _uiState.value.ocrBusy) return
+        val snap = _uiState.value
+        val targets = snap.documents.filter { it.id in docIds && !it.isTrashed }
+        if (targets.isEmpty()) return
+        val lang = snap.appSettings.ocrLanguage
+        val sigMap = snap.signaturesMap
+        viewModelScope.launch {
+            _uiState.update { it.copy(ocrBusy = true, busyMessage = "Batch OCR (0 / ${targets.size} docs)…") }
+            var totalReadable = 0
+            val updatedByDocId = mutableMapOf<String, List<DocumentPage>>()
+            targets.forEachIndexed { dIdx, doc ->
+                _uiState.update { it.copy(busyMessage = "Batch OCR ${dIdx + 1} / ${targets.size}: ${doc.title}") }
+                val updatedPages = doc.pages.map { p ->
+                    val res = runCatching {
+                        val bmp = repository.loadEnhancedBitmap(p, maxSide = 1500, signatures = sigMap)
+                            ?: return@runCatching null
+                        try {
+                            OcrEngine.recognizeWithBoxes(bmp, language = lang)
+                        } finally {
+                            bmp.recycle()
+                        }
+                    }.getOrNull()
+                    if (res != null) {
+                        ocrLineBoxesByPage[p.id] = res.lines
+                        if (res.text.isNotBlank()) totalReadable++
+                        p.copy(text = res.text)
+                    } else {
+                        p
+                    }
+                }
+                updatedByDocId[doc.id] = updatedPages
+            }
+            _uiState.update { state ->
+                val updatedDocs = state.documents.map { doc ->
+                    val newPages = updatedByDocId[doc.id]
+                    if (newPages != null) doc.copy(pages = newPages, updatedAtMillis = System.currentTimeMillis()) else doc
+                }
+                val activePages = updatedByDocId[state.activeDocumentId] ?: state.pages
+                state.copy(
+                    documents = updatedDocs,
+                    pages = activePages,
+                    ocrBusy = false,
+                    busyMessage = null,
+                    toastMessage = "Batch OCR done: $totalReadable page(s) read across ${targets.size} doc(s)"
+                )
+            }
+            scheduleLibrarySave()
+        }
+    }
+
+    private fun formatBytesShort(bytes: Long): String = when {
+        bytes >= 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+        bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+        bytes >= 1024L -> "${bytes / 1024L} KB"
+        else -> "$bytes B"
     }
 }
