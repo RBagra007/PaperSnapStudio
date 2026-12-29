@@ -1,0 +1,767 @@
+package com.papersnap.studio.ui.components
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PhonelinkLock
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.papersnap.studio.core.AppLanguage
+import com.papersnap.studio.core.AppSettings
+import com.papersnap.studio.core.EnhancementFilter
+import com.papersnap.studio.core.OcrLanguage
+import com.papersnap.studio.core.SecurityLock
+import com.papersnap.studio.core.ThemeMode
+import com.papersnap.studio.ui.screens.textFieldColors
+import com.papersnap.studio.ui.theme.PaperSnapColors
+import kotlin.math.roundToInt
+
+@Composable
+fun SettingsDialog(
+    settings: AppSettings,
+    signaturesCount: Int = 0,
+    stampsCount: Int = 0,
+    defaultSignatureName: String? = null,
+    defaultStampName: String? = null,
+    onSettingsChange: (AppSettings) -> Unit,
+    onManageSignaturesAndStamps: () -> Unit = {},
+    onPickDefaultSaveFolder: () -> Unit = {},
+    onRequestEncryptedBackup: () -> Unit = {},
+    onRequestRestoreBackup: () -> Unit = {},
+    onOpenAbout: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var showPinSetup by remember { mutableStateOf(false) }
+    var phoneLockWarning by remember { mutableStateOf<String?>(null) }
+
+    BackHandler {
+        if (showPinSetup) showPinSetup = false else onDismiss()
+    }
+
+    // Activity-hosted overlay guarantees accurate system bar insets on Android 15 edge-to-edge.
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x99000000))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .systemBarsPadding()
+            .imePadding()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                ),
+            shape = RoundedCornerShape(20.dp),
+            color = PaperSnapColors.CardWhite,
+            border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 6.dp, top = 12.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text("Settings", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = PaperSnapColors.InkPrimary)
+                        Text("Language, security, backup & scan defaults", fontSize = 12.sp, color = PaperSnapColors.InkMuted)
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = PaperSnapColors.InkPrimary)
+                    }
+                }
+                HorizontalDivider(thickness = 1.dp, color = PaperSnapColors.LineHairline)
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    // UI Language EN / HI
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("App Language / भाषा", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AppLanguage.entries.forEach { lang ->
+                                val selected = settings.language == lang
+                                ChoicePill(lang.label, selected, Modifier.weight(1f)) {
+                                    onSettingsChange(settings.copy(language = lang))
+                                }
+                            }
+                        }
+                    }
+
+                    // Default OCR Language
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Offline OCR language", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            OcrLanguage.entries.forEach { lang ->
+                                val selected = settings.ocrLanguage == lang
+                                ChoicePill(lang.label, selected, horizontalPad = 12) {
+                                    onSettingsChange(settings.copy(ocrLanguage = lang))
+                                }
+                            }
+                        }
+                        Text(
+                            text = "Offline on-device scripts: Auto (EN + हिंदी), Latin (EN/FR/ES/DE…), Devanagari (HI/MR/NE), Chinese, Japanese & Korean.",
+                            fontSize = 10.5.sp,
+                            lineHeight = 14.sp,
+                            color = PaperSnapColors.InkMuted
+                        )
+                    }
+
+                    // Theme selector
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Appearance", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ThemeMode.entries.forEach { mode ->
+                                ChoicePill(mode.label, settings.themeMode == mode, Modifier.weight(1f)) {
+                                    onSettingsChange(settings.copy(themeMode = mode))
+                                }
+                            }
+                        }
+                    }
+
+                    // Privacy & Security (App Lock / Phone Lock / Vault PIN)
+                    Surface(
+                        color = PaperSnapColors.CardAlt,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Lock, contentDescription = null, tint = PaperSnapColors.BrandGreen, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Security & ID Vault", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                            }
+                            SettingsSwitchRow(
+                                title = "App Lock",
+                                subtitle = when {
+                                    settings.appLockEnabled && settings.useDeviceCredential && settings.appPinHash != null -> "Protected by Phone Lock + custom 4-digit PIN."
+                                    settings.appLockEnabled && settings.useDeviceCredential -> "Uses your phone screen lock (PIN/Pattern/Fingerprint)."
+                                    settings.appLockEnabled -> "Locks app on startup and secures Vault documents."
+                                    else -> "Protect PaperSnap & Vault using Phone Lock or a 4-digit PIN."
+                                },
+                                checked = settings.appLockEnabled,
+                                onCheckedChange = { enable ->
+                                    phoneLockWarning = null
+                                    if (!enable) {
+                                        onSettingsChange(settings.copy(appLockEnabled = false))
+                                    } else if (settings.appPinHash != null || settings.useDeviceCredential) {
+                                        onSettingsChange(settings.copy(appLockEnabled = true))
+                                    } else if (isDeviceScreenLockSet(context)) {
+                                        onSettingsChange(settings.copy(appLockEnabled = true, useDeviceCredential = true))
+                                    } else {
+                                        showPinSetup = true
+                                    }
+                                }
+                            )
+                            SettingsSwitchRow(
+                                title = "Use Phone Lock",
+                                subtitle = "Unlock with Android PIN, Pattern, Password, or Fingerprint/Face.",
+                                checked = settings.useDeviceCredential && settings.appLockEnabled,
+                                onCheckedChange = { enable ->
+                                    if (enable) {
+                                        if (isDeviceScreenLockSet(context)) {
+                                            phoneLockWarning = null
+                                            onSettingsChange(settings.copy(appLockEnabled = true, useDeviceCredential = true))
+                                        } else {
+                                            phoneLockWarning = "Set a phone lock (PIN, Pattern, or Password) in Android Settings first."
+                                        }
+                                    } else {
+                                        phoneLockWarning = null
+                                        val keepEnabled = settings.appLockEnabled && !settings.appPinHash.isNullOrBlank()
+                                        onSettingsChange(
+                                            settings.copy(
+                                                useDeviceCredential = false,
+                                                appLockEnabled = keepEnabled
+                                            )
+                                        )
+                                    }
+                                }
+                            )
+                            phoneLockWarning?.let { warning ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.PhonelinkLock, contentDescription = null, tint = PaperSnapColors.DangerRed, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(warning, fontSize = 11.sp, lineHeight = 15.sp, color = PaperSnapColors.DangerRed)
+                                }
+                            }
+                            if (settings.appPinHash != null && !settings.useDeviceCredential) {
+                                SettingsSwitchRow(
+                                    title = "Fingerprint / Face unlock",
+                                    subtitle = "Allow biometric unlock alongside your custom PIN.",
+                                    checked = settings.useBiometricLock,
+                                    onCheckedChange = { onSettingsChange(settings.copy(useBiometricLock = it)) }
+                                )
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { showPinSetup = true },
+                                    modifier = Modifier.weight(1f).height(36.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                                ) {
+                                    Text(
+                                        text = if (settings.appPinHash != null) "Change PIN" else "Add 4-digit PIN",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PaperSnapColors.InkPrimary
+                                    )
+                                }
+                                if (settings.appPinHash != null && settings.useDeviceCredential) {
+                                    OutlinedButton(
+                                        onClick = { onSettingsChange(settings.copy(appPinHash = null)) },
+                                        modifier = Modifier.weight(1f).height(36.dp),
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, PaperSnapColors.DangerRed.copy(alpha = 0.4f))
+                                    ) {
+                                        Text("Remove PIN", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.DangerRed)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Default filter for new scans
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Default filter for new scans", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            EnhancementFilter.entries.forEach { filter ->
+                                ChoicePill(filter.label, settings.defaultFilter == filter, Modifier.padding(0.dp), horizontalPad = 12) {
+                                    onSettingsChange(settings.copy(defaultFilter = filter))
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsSwitchRow(
+                        title = "Auto-capture by default",
+                        subtitle = "Automatically click when 4 edges lock steady in camera.",
+                        checked = settings.autoCaptureEnabled,
+                        onCheckedChange = { onSettingsChange(settings.copy(autoCaptureEnabled = it)) }
+                    )
+
+                    SettingsSwitchRow(
+                        title = "Open crop review after scanning",
+                        subtitle = "Step through newly clicked pages to straighten/crop them right away.",
+                        checked = settings.promptCropAfterCapture,
+                        onCheckedChange = { onSettingsChange(settings.copy(promptCropAfterCapture = it)) }
+                    )
+
+                    SettingsSwitchRow(
+                        title = "Volume button shutter",
+                        subtitle = "Press Volume Up or Down inside camera to capture.",
+                        checked = settings.volumeShutterEnabled,
+                        onCheckedChange = { onSettingsChange(settings.copy(volumeShutterEnabled = it)) }
+                    )
+
+                    SettingsSwitchRow(
+                        title = "Strip EXIF metadata on export",
+                        subtitle = "Exports re-encode clean images without camera/GPS tags.",
+                        checked = settings.stripExifOnExport,
+                        onCheckedChange = { onSettingsChange(settings.copy(stripExifOnExport = it)) }
+                    )
+
+                    // Auto-Empty Trash retention
+                    val trashOptions = listOf(0 to "Never", 7 to "7d", 30 to "30d", 90 to "90d")
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Auto-empty Trash", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            trashOptions.forEach { (days, label) ->
+                                ChoicePill(label, settings.autoEmptyTrashDays == days, Modifier.weight(1f)) {
+                                    onSettingsChange(settings.copy(autoEmptyTrashDays = days))
+                                }
+                            }
+                        }
+                    }
+
+                    // Magnifier drag sensitivity
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Corner drag precision", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
+                            Text(
+                                text = "${(settings.magnifierSensitivity * 100).roundToInt()}%",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = PaperSnapColors.BrandGreen
+                            )
+                        }
+                        Slider(
+                            value = settings.magnifierSensitivity,
+                            onValueChange = { onSettingsChange(settings.copy(magnifierSensitivity = it.coerceIn(0.45f, 1.0f))) },
+                            valueRange = 0.45f..1.0f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = PaperSnapColors.BrandGreen,
+                                activeTrackColor = PaperSnapColors.BrandGreen,
+                                inactiveTrackColor = PaperSnapColors.LineHairline
+                            )
+                        )
+                    }
+
+                    // Document naming template
+                    val patterns = listOf(
+                        "dd MMM, HH:mm" to "25 Dec, 17:30",
+                        "yyyy-MM-dd HH-mm" to "2026-12-25 17-30",
+                        "dd-MM-yyyy" to "25-12-2026"
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Default scan naming format", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
+                        patterns.forEach { (pattern, example) ->
+                            val selected = settings.namingDatePattern == pattern
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable { onSettingsChange(settings.copy(namingDatePattern = pattern)) },
+                                color = if (selected) PaperSnapColors.MintSoft else PaperSnapColors.CardAlt,
+                                shape = RoundedCornerShape(9.dp),
+                                border = BorderStroke(1.dp, if (selected) PaperSnapColors.BrandGreen else PaperSnapColors.LineHairline)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(pattern, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (selected) PaperSnapColors.MintInk else PaperSnapColors.InkPrimary)
+                                    Text("e.g. Scan $example", fontSize = 11.sp, color = PaperSnapColors.InkMuted)
+                                }
+                            }
+                        }
+                    }
+
+                    // Digital Signatures & Stamps Manager entry
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onManageSignaturesAndStamps),
+                        color = PaperSnapColors.CardAlt,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(PaperSnapColors.MintSoft),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.Verified, contentDescription = null, tint = PaperSnapColors.BrandGreen, modifier = Modifier.size(18.dp))
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text("Digital Signatures & Stamps", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                                    val summaryText = buildString {
+                                        append("$signaturesCount sign · $stampsCount stamp")
+                                        if (!defaultSignatureName.isNullOrBlank()) append(" · Def: $defaultSignatureName")
+                                        if (!defaultStampName.isNullOrBlank()) append(" · Stamp: $defaultStampName")
+                                    }
+                                    Text(summaryText, fontSize = 11.sp, color = PaperSnapColors.InkMuted, maxLines = 1)
+                                    Text("View, upload, edit details, set defaults & delete", fontSize = 10.5.sp, color = PaperSnapColors.MintInk)
+                                }
+                            }
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = "Manage", tint = PaperSnapColors.BrandGreen, modifier = Modifier.size(20.dp))
+                        }
+                    }
+
+                    // Default File Save Location (Always ask vs Persistent Folder)
+                    Surface(
+                        color = PaperSnapColors.CardAlt,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = PaperSnapColors.BrandGreen, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("File save location", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ChoicePill(
+                                    label = "Always ask",
+                                    selected = settings.defaultSaveFolderUri == null,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    onSettingsChange(
+                                        settings.copy(
+                                            defaultSaveFolderUri = null,
+                                            defaultSaveFolderLabel = null
+                                        )
+                                    )
+                                }
+                                ChoicePill(
+                                    label = "Default folder",
+                                    selected = settings.defaultSaveFolderUri != null,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    onPickDefaultSaveFolder()
+                                }
+                            }
+                            if (settings.defaultSaveFolderUri != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text(
+                                            text = settings.defaultSaveFolderLabel ?: "Selected folder",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = PaperSnapColors.MintInk
+                                        )
+                                        Text(
+                                            text = "Saved exports go here automatically without asking each time.",
+                                            fontSize = 10.5.sp,
+                                            lineHeight = 14.sp,
+                                            color = PaperSnapColors.InkMuted
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = onPickDefaultSaveFolder,
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, PaperSnapColors.BrandGreen.copy(alpha = 0.5f)),
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier.height(32.dp)
+                                    ) {
+                                        Text("Change", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.BrandGreen)
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = "You will be prompted where to save each exported PDF, image, DOCX, XLSX, CSV, or QR log.",
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
+                                    color = PaperSnapColors.InkMuted
+                                )
+                            }
+                        }
+                    }
+
+                    // Encrypted Local Backup & Restore (AES-256-GCM)
+                    val backupOptions = listOf(0 to "Off", 7 to "Weekly", 30 to "Monthly")
+                    Surface(
+                        color = PaperSnapColors.CardAlt,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Encrypted Local Backup (AES-256)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                            }
+                            Text(
+                                text = "Last backup: ${com.papersnap.studio.core.ExpiryReminderHelper.formatLastBackup(settings.lastBackupMillis)}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PaperSnapColors.MintInk
+                            )
+                            Text(
+                                text = if (settings.defaultSaveFolderUri != null) {
+                                    "Saves a password-protected .papersnap.backup directly into ${settings.defaultSaveFolderLabel ?: "your default folder"}."
+                                } else {
+                                    "Save a password-protected .papersnap.backup archive to device storage or any cloud folder."
+                                },
+                                fontSize = 11.sp,
+                                color = PaperSnapColors.InkMuted
+                            )
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { onDismiss(); onRequestEncryptedBackup() },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(9.dp),
+                                    border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                                ) {
+                                    Icon(Icons.Rounded.Backup, contentDescription = null, modifier = Modifier.size(15.dp), tint = PaperSnapColors.BrandGreen)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Backup", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                                }
+                                OutlinedButton(
+                                    onClick = { onDismiss(); onRequestRestoreBackup() },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(9.dp),
+                                    border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                                ) {
+                                    Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(15.dp), tint = PaperSnapColors.BrandGreen)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Restore", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                                }
+                            }
+                            Text("Auto-backup reminder", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                backupOptions.forEach { (days, label) ->
+                                    ChoicePill(label, settings.backupReminderDays == days, Modifier.weight(1f)) {
+                                        onSettingsChange(settings.copy(backupReminderDays = days))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                onDismiss()
+                                onOpenAbout()
+                            },
+                        color = PaperSnapColors.MintSoft,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.MintBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Info, contentDescription = null, tint = PaperSnapColors.BrandGreen, modifier = Modifier.size(18.dp))
+                                Column(modifier = Modifier.padding(start = 8.dp)) {
+                                    Text("App info & developer", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.MintInk)
+                                    Text("Made by Raman Mehta", fontSize = 11.sp, color = PaperSnapColors.NoticeText)
+                                }
+                            }
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = PaperSnapColors.MintInk, modifier = Modifier.size(18.dp))
+                        }
+                    }
+
+                }
+
+                HorizontalDivider(thickness = 1.dp, color = PaperSnapColors.LineHairline)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 14.dp)
+                ) {
+                    Button(
+                        onClick = onDismiss,
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PaperSnapColors.BrandGreen)
+                    ) {
+                        Text("Done", fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showPinSetup) {
+        var pin1 by remember { mutableStateOf("") }
+        var pin2 by remember { mutableStateOf("") }
+        var err by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { showPinSetup = false },
+            containerColor = PaperSnapColors.CardWhite,
+            title = { Text("Set 4-digit PIN", fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = pin1,
+                        onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pin1 = it },
+                        singleLine = true,
+                        label = { Text("New PIN (4 digits)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        colors = textFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = pin2,
+                        onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pin2 = it },
+                        singleLine = true,
+                        label = { Text("Confirm PIN") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        colors = textFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    err?.let { Text(it, fontSize = 11.5.sp, color = PaperSnapColors.DangerRed) }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPinSetup = false }) { Text("Cancel", color = PaperSnapColors.InkPrimary) }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = PaperSnapColors.BrandGreen),
+                    onClick = {
+                        when {
+                            !SecurityLock.isValidPin(pin1) -> err = "Enter exactly 4 numeric digits."
+                            pin1 != pin2 -> err = "PINs do not match."
+                            else -> {
+                                onSettingsChange(
+                                    settings.copy(
+                                        appLockEnabled = true,
+                                        appPinHash = SecurityLock.hashPin(pin1)
+                                    )
+                                )
+                                showPinSetup = false
+                            }
+                        }
+                    }
+                ) { Text("Save PIN", color = Color.White, fontWeight = FontWeight.Bold) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ChoicePill(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    horizontalPad: Int = 6,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = modifier
+            .height(36.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .clickable(onClick = onClick),
+        color = if (selected) PaperSnapColors.MintSoft else PaperSnapColors.CardAlt,
+        shape = RoundedCornerShape(9.dp),
+        border = BorderStroke(1.dp, if (selected) PaperSnapColors.BrandGreen else PaperSnapColors.LineHairline)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = horizontalPad.dp)) {
+            Text(
+                text = label,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (selected) PaperSnapColors.MintInk else PaperSnapColors.InkPrimary,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = PaperSnapColors.InkPrimary)
+            Text(subtitle, fontSize = 11.sp, lineHeight = 15.sp, color = PaperSnapColors.InkMuted)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = PaperSnapColors.BrandGreen,
+                uncheckedThumbColor = Color.White,
+                uncheckedTrackColor = PaperSnapColors.LineHairline
+            )
+        )
+    }
+}

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_scan"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_scan_short"
+        android:shortcutLongLabel="@string/shortcut_scan_long">
+        <intent
+            android:action="com.papersnap.studio.ACTION_QUICK_SCAN"
+            android:targetPackage="com.papersnap.studio"
+            android:targetClass="com.papersnap.studio.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="id_scan"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_id_short"
+        android:shortcutLongLabel="@string/shortcut_id_long">
+        <intent
+            android:action="com.papersnap.studio.ACTION_SCAN_ID"
+            android:targetPackage="com.papersnap.studio"
+            android:targetClass="com.papersnap.studio.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="qr_scan"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_qr_short"
+        android:shortcutLongLabel="@string/shortcut_qr_long">
+        <intent
+            android:action="com.papersnap.studio.ACTION_SCAN_QR"
+            android:targetPackage="com.papersnap.studio"
+            android:targetClass="com.papersnap.studio.MainActivity" />
+    </shortcut>
+</shortcuts>

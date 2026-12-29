@@ -1,0 +1,728 @@
+package com.papersnap.studio.ui.screens
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Compare
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Draw
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.papersnap.studio.core.EnhancementFilter
+import com.papersnap.studio.core.LocalAppStrings
+import com.papersnap.studio.core.OcrLanguage
+import com.papersnap.studio.data.PageRepository
+import com.papersnap.studio.ui.PaperSnapUiState
+import com.papersnap.studio.ui.components.LocalSavedSignatures
+import com.papersnap.studio.ui.components.StudioCard
+import com.papersnap.studio.ui.components.TransformedPageImage
+import com.papersnap.studio.ui.theme.PaperSnapColors
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+@Composable
+fun EditScreen(
+    state: PaperSnapUiState,
+    repository: PageRepository,
+    showLargePreview: Boolean = true,
+    pinPreview: Boolean = false,
+    onSelectAdjacent: (Int) -> Unit,
+    onNameChange: (String) -> Unit,
+    onFilterChange: (EnhancementFilter) -> Unit,
+    onContrastChange: (Int) -> Unit,
+    onBrightnessChange: (Int) -> Unit,
+    onSaturationChange: (Int) -> Unit = {},
+    onSharpnessChange: (Int) -> Unit = {},
+    onAntiGlareChange: (Boolean) -> Unit = {},
+    onBwThresholdChange: (Int) -> Unit,
+    onApplyFilterToAll: () -> Unit,
+    onUndoEdit: () -> Unit = {},
+    onRedoEdit: () -> Unit = {},
+    onRotate: () -> Unit,
+    onCrop: () -> Unit,
+    onDetectCorners: () -> Unit,
+    onOpenMarkup: () -> Unit = {},
+    onSplitBook: () -> Unit = {},
+    onRevertCrop: () -> Unit,
+    onOcrLanguageChange: (OcrLanguage) -> Unit = {},
+    onRunOcr: () -> Unit,
+    onRunOcrAll: () -> Unit = {},
+    onApplySuggestedTitle: (String) -> Unit = {},
+    onExportThisPage: () -> Unit = {},
+    onToggleReadAloud: () -> Unit = {},
+    onExtractReceipt: () -> Unit = {},
+    onTextChange: (String) -> Unit,
+    onCopyText: () -> Unit,
+    onOpenExport: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val page = state.selectedPage
+    val strings = LocalAppStrings.current
+    val clipboard = LocalClipboardManager.current
+    val signatures = LocalSavedSignatures.current
+    var compareMode by remember { mutableStateOf(false) }
+    var splitRatio by remember { mutableFloatStateOf(0.5f) }
+
+    Column(
+        modifier = if (pinPreview) modifier.fillMaxSize() else modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(if (pinPreview) 10.dp else 14.dp)
+    ) {
+        if (page == null) {
+            StudioCard(title = strings.pageSettings, trailing = "—") {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("No page selected", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "Capture or select a page to tune filters, sign/redact, compare before/after, or run offline English/Hindi OCR.",
+                        fontSize = 13.sp,
+                        color = PaperSnapColors.InkMuted,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+            return@Column
+        }
+
+        val pageNo = state.selectedIndex + 1
+        val previewBoxHeight = if (pinPreview) 228.dp else 285.dp
+        val previewPad = if (pinPreview) 10.dp else 14.dp
+        val previewImgHeight = if (pinPreview) 208.dp else 257.dp
+
+        if (showLargePreview) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = PaperSnapColors.StageBg,
+                border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+            ) {
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(PaperSnapColors.CardWhite.copy(alpha = 0.92f))
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { onSelectAdjacent(-1) }, enabled = pageNo > 1, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous page", tint = PaperSnapColors.InkPrimary)
+                            }
+                            Text(
+                                text = "PAGE $pageNo / ${state.pages.size}",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.8.sp,
+                                color = PaperSnapColors.BrandGreen
+                            )
+                            IconButton(onClick = { onSelectAdjacent(+1) }, enabled = pageNo < state.pages.size, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Rounded.ChevronRight, contentDescription = "Next page", tint = PaperSnapColors.InkPrimary)
+                            }
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = onUndoEdit, enabled = state.canUndoPageEdit, modifier = Modifier.size(32.dp)) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.Undo,
+                                    contentDescription = "Undo",
+                                    tint = if (state.canUndoPageEdit) PaperSnapColors.InkPrimary else PaperSnapColors.InkMuted.copy(alpha = 0.3f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(onClick = onRedoEdit, enabled = state.canRedoPageEdit, modifier = Modifier.size(32.dp)) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.Redo,
+                                    contentDescription = "Redo",
+                                    tint = if (state.canRedoPageEdit) PaperSnapColors.InkPrimary else PaperSnapColors.InkMuted.copy(alpha = 0.3f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .padding(end = if (pinPreview) 4.dp else 4.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { compareMode = !compareMode },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (compareMode) PaperSnapColors.MintSoft else PaperSnapColors.CardAlt,
+                                border = BorderStroke(1.dp, if (compareMode) PaperSnapColors.BrandGreen else PaperSnapColors.LineHairline)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.Compare, contentDescription = "Compare", tint = if (compareMode) PaperSnapColors.MintInk else PaperSnapColors.InkMuted, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text("Compare", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (compareMode) PaperSnapColors.MintInk else PaperSnapColors.InkMuted)
+                                }
+                            }
+                            if (pinPreview) {
+                                Surface(
+                                    modifier = Modifier
+                                        .padding(end = 2.dp)
+                                        .size(30.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(onClick = onOpenExport),
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = PaperSnapColors.BrandGreen
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Rounded.PictureAsPdf,
+                                            contentDescription = "Open Export",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(previewBoxHeight).padding(previewPad),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (compareMode) {
+                            BeforeAfterCompareView(
+                                page = page,
+                                repository = repository,
+                                signatures = signatures,
+                                splitRatio = splitRatio,
+                                onSplitChange = { splitRatio = it },
+                                modifier = Modifier.fillMaxWidth().height(previewImgHeight)
+                            )
+                        } else {
+                            TransformedPageImage(
+                                page = page,
+                                repository = repository,
+                                maxSide = 1000,
+                                modifier = Modifier.fillMaxWidth().height(previewImgHeight)
+                            )
+                        }
+                        if (page.widthPx > 0 && page.heightPx > 0) {
+                            val dimText = if (page.rot % 180 != 0) "${page.heightPx}×${page.widthPx}" else "${page.widthPx}×${page.heightPx}"
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xD9102B27))
+                                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                            ) {
+                                val annCount = if (page.annotations.isNotEmpty()) " · ${page.annotations.size} mark(s)" else ""
+                                Text(
+                                    text = "$dimText · ${page.rot}°${if (page.cropApplied) " · Cropped" else ""}$annCount",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val controlsModifier = if (pinPreview) {
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+        } else {
+            Modifier.fillMaxWidth()
+        }
+
+        Column(modifier = controlsModifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            StudioCard(title = strings.pageSettings, trailing = "PAGE $pageNo") {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("Page name", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
+                    OutlinedTextField(
+                        value = page.name,
+                        onValueChange = onNameChange,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = textFieldColors()
+                    )
+                }
+
+                // Filters row (Original, Whitepaper, Whiteboard, Grayscale, B&W, Color boost)
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(strings.imageEnhancement, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
+                        if (state.pages.size > 1) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable(onClick = onApplyFilterToAll)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.DoneAll, contentDescription = null, tint = PaperSnapColors.BrandGreen, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(strings.applyToAll, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.BrandGreen)
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        EnhancementFilter.entries.forEach { filter ->
+                            val active = page.filter == filter
+                            Surface(
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable { onFilterChange(filter) },
+                                color = if (active) PaperSnapColors.MintSoft else PaperSnapColors.CardAlt,
+                                shape = RoundedCornerShape(9.dp),
+                                border = BorderStroke(1.dp, if (active) PaperSnapColors.BrandGreen else PaperSnapColors.LineHairline)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 13.dp)) {
+                                    Text(
+                                        text = filter.label,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (active) PaperSnapColors.MintInk else PaperSnapColors.InkPrimary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (page.filter == EnhancementFilter.BW) {
+                    LabeledSlider("B&W threshold", page.bwThreshold, 60f..220f, suffix = "", onValueChange = onBwThresholdChange)
+                }
+
+                LabeledSlider("Contrast", page.contrast, 70f..170f, onValueChange = onContrastChange)
+                LabeledSlider("Brightness", page.bright, 70f..140f, onValueChange = onBrightnessChange)
+                LabeledSlider("Sharpness", page.sharpness, 0f..100f, onValueChange = onSharpnessChange)
+                if (page.filter != EnhancementFilter.GRAY && page.filter != EnhancementFilter.BW) {
+                    LabeledSlider("Saturation", page.saturation, 0f..180f, onValueChange = onSaturationChange)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { onAntiGlareChange(!page.antiGlare) }.padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Anti-glare (laminated IDs)", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = PaperSnapColors.InkPrimary)
+                        Text("Softens harsh flash reflections on glossy cards & receipts.", fontSize = 10.5.sp, color = PaperSnapColors.InkMuted)
+                    }
+                    Switch(
+                        checked = page.antiGlare,
+                        onCheckedChange = onAntiGlareChange,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = PaperSnapColors.BrandGreen,
+                            uncheckedThumbColor = Color.White,
+                            uncheckedTrackColor = PaperSnapColors.LineHairline
+                        )
+                    )
+                }
+
+                // Geometry + Markup actions
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EditToolButton(Icons.AutoMirrored.Rounded.RotateRight, strings.rotate90, onRotate, Modifier.weight(1f))
+                    EditToolButton(
+                        icon = Icons.Rounded.Crop,
+                        label = if (page.originalFileName != null) strings.recrop else strings.crop,
+                        onClick = onCrop,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EditToolButton(Icons.Rounded.AutoFixHigh, strings.detectEdges, onDetectCorners, Modifier.weight(1f))
+                    EditToolButton(Icons.Rounded.Draw, strings.markupSign, onOpenMarkup, Modifier.weight(1f))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EditToolButton(Icons.AutoMirrored.Rounded.MenuBook, strings.bookSplit, onSplitBook, Modifier.weight(1f))
+                    EditToolButton(Icons.AutoMirrored.Rounded.ReceiptLong, strings.extractReceipt, onExtractReceipt, Modifier.weight(1f))
+                }
+
+                if (page.originalFileName != null && page.cropApplied) {
+                    OutlinedButton(
+                        onClick = onRevertCrop,
+                        modifier = Modifier.fillMaxWidth().height(38.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = PaperSnapColors.CardAlt)
+                    ) {
+                        Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(15.dp), tint = PaperSnapColors.BrandGreen)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Revert to uncropped original", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                    }
+                }
+
+                // OCR language selector + Run OCR + Read Aloud (TTS)
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        OcrLanguage.entries.forEach { lang ->
+                            val selected = state.appSettings.ocrLanguage == lang
+                            Surface(
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onOcrLanguageChange(lang) },
+                                color = if (selected) PaperSnapColors.MintSoft else PaperSnapColors.CardAlt,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, if (selected) PaperSnapColors.BrandGreen else PaperSnapColors.LineHairline)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 11.dp)) {
+                                    Text(
+                                        text = lang.label,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) PaperSnapColors.MintInk else PaperSnapColors.InkPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onRunOcr,
+                            enabled = !state.ocrBusy,
+                            modifier = Modifier.weight(1.2f).height(42.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, PaperSnapColors.MintBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = PaperSnapColors.MintSoft),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            if (state.ocrBusy) {
+                                CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = PaperSnapColors.MintInk)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Reading…", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.MintInk)
+                            } else {
+                                Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(16.dp), tint = PaperSnapColors.MintInk)
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Run OCR", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.MintInk)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onToggleReadAloud,
+                            enabled = page.text.isNotBlank() || state.isSpeakingTts,
+                            modifier = Modifier.weight(1f).height(42.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, PaperSnapColors.LineHairline),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = if (state.isSpeakingTts) PaperSnapColors.MintSoft else PaperSnapColors.CardAlt),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (state.isSpeakingTts) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = PaperSnapColors.InkPrimary
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(if (state.isSpeakingTts) strings.stopReading else strings.readAloud, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary, maxLines = 1)
+                        }
+                    }
+
+                    if (state.pages.size > 1) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = onRunOcrAll,
+                                enabled = !state.ocrBusy,
+                                modifier = Modifier.weight(1f).height(38.dp),
+                                shape = RoundedCornerShape(9.dp),
+                                border = BorderStroke(1.dp, PaperSnapColors.LineHairline),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) {
+                                Icon(Icons.Rounded.DoneAll, contentDescription = null, modifier = Modifier.size(15.dp), tint = PaperSnapColors.BrandGreen)
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("${strings.ocrAllPages} (${state.pages.size})", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onExportThisPage,
+                                modifier = Modifier.weight(1f).height(38.dp),
+                                shape = RoundedCornerShape(9.dp),
+                                border = BorderStroke(1.dp, PaperSnapColors.BrandGreen.copy(alpha = 0.5f)),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) {
+                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp), tint = PaperSnapColors.BrandGreen)
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(strings.exportThisPage, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.BrandGreen, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+
+                // OCR text
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Recognized text / notes", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
+                        if (page.text.isNotBlank()) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        clipboard.setText(AnnotatedString(page.text))
+                                        onCopyText()
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(13.dp), tint = PaperSnapColors.BrandGreen)
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text("Copy", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.BrandGreen)
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = page.text,
+                        onValueChange = onTextChange,
+                        placeholder = { Text("OCR result or notes…", fontSize = 13.sp, color = PaperSnapColors.InkMuted) },
+                        modifier = Modifier.fillMaxWidth().height(110.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = textFieldColors()
+                    )
+                    state.suggestedTitleForActiveDoc?.let { suggested ->
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(9.dp))
+                                .clickable { onApplySuggestedTitle(suggested) },
+                            shape = RoundedCornerShape(9.dp),
+                            color = PaperSnapColors.MintSoft,
+                            border = BorderStroke(1.dp, PaperSnapColors.MintBorder)
+                        ) {
+                            Text(
+                                text = "Use title: \"$suggested\"",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PaperSnapColors.MintInk,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                    Text(state.ocrStatus, fontSize = 11.5.sp, lineHeight = 16.sp, color = PaperSnapColors.InkMuted)
+                }
+            }
+        }
+            if (pinPreview) {
+                Spacer(modifier = Modifier.height(28.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun BeforeAfterCompareView(
+    page: com.papersnap.studio.core.DocumentPage,
+    repository: PageRepository,
+    signatures: Map<String, com.papersnap.studio.core.SavedSignature>,
+    splitRatio: Float,
+    onSplitChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val beforeBmp by produceState<Bitmap?>(null, page.fileName, page.revision, page.rot) {
+        value = repository.loadRotatedBitmap(page, maxSide = 900)
+    }
+    val afterBmp by produceState<Bitmap?>(
+        null,
+        page.fileName, page.revision, page.rot, page.filter, page.contrast, page.bright,
+        page.saturation, page.sharpness, page.antiGlare, page.bwThreshold, page.annotations.hashCode()
+    ) {
+        value = repository.loadEnhancedBitmap(page, maxSide = 900, signatures = signatures)
+    }
+
+    val b = beforeBmp
+    val a = afterBmp
+    if (b == null || a == null || b.isRecycled || a.isRecycled) {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = PaperSnapColors.BrandGreen, modifier = Modifier.size(26.dp))
+        }
+        return
+    }
+    val bImg = remember(b) { b.asImageBitmap() }
+    val aImg = remember(a) { a.asImageBitmap() }
+
+    Box(modifier = modifier) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures { change, _ ->
+                        change.consume()
+                        onSplitChange((change.position.x / size.width).coerceIn(0.05f, 0.95f))
+                    }
+                }
+        ) {
+            val scale = min(size.width / aImg.width, size.height / aImg.height)
+            val dw = aImg.width * scale
+            val dh = aImg.height * scale
+            val left = (size.width - dw) / 2f
+            val top = (size.height - dh) / 2f
+            val splitX = size.width * splitRatio
+
+            // Right side: Enhanced (After)
+            drawImage(aImg, IntOffset.Zero, IntSize(aImg.width, aImg.height), IntOffset(left.roundToInt(), top.roundToInt()), IntSize(dw.roundToInt().coerceAtLeast(1), dh.roundToInt().coerceAtLeast(1)))
+            // Left side: Original (Before)
+            clipRect(0f, 0f, splitX, size.height) {
+                drawImage(bImg, IntOffset.Zero, IntSize(bImg.width, bImg.height), IntOffset(left.roundToInt(), top.roundToInt()), IntSize(dw.roundToInt().coerceAtLeast(1), dh.roundToInt().coerceAtLeast(1)))
+            }
+            drawLine(Color(0xFF27D99A), Offset(splitX, top), Offset(splitX, top + dh), strokeWidth = 4f)
+            drawCircle(Color.White, radius = 14f, center = Offset(splitX, size.height / 2f))
+            drawCircle(Color(0xFF146B57), radius = 14f, center = Offset(splitX, size.height / 2f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f))
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("BEFORE", fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0x99000000)).padding(horizontal = 5.dp, vertical = 2.dp))
+            Text("AFTER", fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xCC146B57)).padding(horizontal = 5.dp, vertical = 2.dp))
+        }
+    }
+}
+
+@Composable
+private fun EditToolButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.height(42.dp),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, PaperSnapColors.LineHairline),
+        colors = ButtonDefaults.outlinedButtonColors(containerColor = PaperSnapColors.CardAlt),
+        contentPadding = PaddingValues(horizontal = 8.dp)
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp), tint = PaperSnapColors.InkPrimary)
+        Spacer(modifier = Modifier.width(5.dp))
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary, maxLines = 1)
+    }
+}
+
+@Composable
+fun LabeledSlider(
+    label: String,
+    value: Int,
+    valueRange: ClosedFloatingPointRange<Float>,
+    suffix: String = "%",
+    onValueChange: (Int) -> Unit
+) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
+            Text("$value$suffix", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = PaperSnapColors.BrandGreen)
+        }
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onValueChange(it.roundToInt()) },
+            valueRange = valueRange,
+            colors = SliderDefaults.colors(
+                thumbColor = PaperSnapColors.BrandGreen,
+                activeTrackColor = PaperSnapColors.BrandGreen,
+                inactiveTrackColor = PaperSnapColors.LineHairline
+            )
+        )
+    }
+}
+
+@Composable
+fun textFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = PaperSnapColors.BrandGreen,
+    unfocusedBorderColor = PaperSnapColors.LineHairline,
+    focusedContainerColor = PaperSnapColors.CardWhite,
+    unfocusedContainerColor = PaperSnapColors.CardWhite,
+    focusedTextColor = PaperSnapColors.InkPrimary,
+    unfocusedTextColor = PaperSnapColors.InkPrimary,
+    cursorColor = PaperSnapColors.BrandGreen
+)

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PaperSnap Studio</string>
+    <string name="brand_title">PaperSnap</string>
+    <string name="brand_subtitle">DOCUMENT STUDIO</string>
+    <string name="status_local">Local-first</string>
+    <string name="widget_label">PaperSnap Quick Scan</string>
+    <string name="shortcut_scan_short">Quick Scan</string>
+    <string name="shortcut_scan_long">Scan document</string>
+    <string name="shortcut_id_short">ID Card</string>
+    <string name="shortcut_id_long">Scan ID card (1 or 2 sides)</string>
+    <string name="shortcut_qr_short">QR Scan</string>
+    <string name="shortcut_qr_long">Scan QR code or barcode</string>
+</resources>
