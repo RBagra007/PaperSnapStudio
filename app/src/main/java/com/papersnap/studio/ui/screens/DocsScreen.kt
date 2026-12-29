@@ -153,6 +153,8 @@ fun DocsScreen(
     onOpenExpenseDashboard: () -> Unit = {},
     onOpenDiffDialog: () -> Unit = {},
     onOpenCollageDialog: () -> Unit = {},
+    onOpenExpiryChecklist: () -> Unit = {},
+    onBulkWatermark: (Set<String>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -266,6 +268,7 @@ fun DocsScreen(
                 onMoveToFolder = { onBulkMoveToFolder(activeSelection); selectedDocIds = emptySet() },
                 onAddTag = { bulkTagTargetIds = activeSelection; bulkTagDraft = "" },
                 onRunOcr = { onBulkOcr(activeSelection); selectedDocIds = emptySet() },
+                onWatermark = { onBulkWatermark(activeSelection); selectedDocIds = emptySet() },
                 onMerge = { onBulkMerge(activeSelection); selectedDocIds = emptySet() },
                 onVaultToggle = { onBulkToggleVaultLock(activeSelection, !inVault); selectedDocIds = emptySet() },
                 onTrash = { onBulkTrash(activeSelection); selectedDocIds = emptySet() },
@@ -465,6 +468,7 @@ fun DocsScreen(
                 DocsQuickButton(Icons.Rounded.PictureAsPdf, "Compress", onCompressPdf)
                 DocsQuickButton(Icons.Rounded.QrCodeScanner, "Create QR", onOpenQrGenerator)
                 DocsQuickButton(Icons.Rounded.Description, "Expenses", onOpenExpenseDashboard)
+                DocsQuickButton(Icons.Rounded.Event, "Expiries", onOpenExpiryChecklist)
                 DocsQuickButton(Icons.Rounded.GridView, "Collage", onOpenCollageDialog)
                 if (totalDocs >= 2) {
                     DocsQuickButton(Icons.Rounded.Description, "Compare", onOpenDiffDialog)
@@ -1184,6 +1188,7 @@ private fun DocsSelectionActionBar(
     onMoveToFolder: () -> Unit,
     onAddTag: () -> Unit,
     onRunOcr: () -> Unit,
+    onWatermark: () -> Unit = {},
     onMerge: () -> Unit,
     onVaultToggle: () -> Unit,
     onTrash: () -> Unit,
@@ -1233,6 +1238,7 @@ private fun DocsSelectionActionBar(
                     DocSelectionChip(Icons.AutoMirrored.Rounded.DriveFileMove, "Folder", onMoveToFolder)
                     DocSelectionChip(Icons.AutoMirrored.Rounded.Label, "Tag", onAddTag)
                     DocSelectionChip(Icons.Rounded.DocumentScanner, "OCR", onRunOcr)
+                    DocSelectionChip(Icons.Rounded.Tune, "Watermark", onWatermark)
                     if (!inVault) {
                         DocSelectionChip(
                             icon = Icons.AutoMirrored.Rounded.MergeType,

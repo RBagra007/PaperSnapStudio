@@ -31,8 +31,10 @@ import com.papersnap.studio.core.GeometryProcessor
 import com.papersnap.studio.core.IdCardLayoutEngine
 import com.papersnap.studio.core.IdCardSheetConfig
 import com.papersnap.studio.core.IdCardSideMode
+import com.papersnap.studio.core.IcsCalendarExporter
 import com.papersnap.studio.core.LibraryFilter
 import com.papersnap.studio.core.OcrLanguage
+import com.papersnap.studio.core.OcrTextCleaner
 import com.papersnap.studio.core.OcrTextHelper
 import com.papersnap.studio.core.OcrTitleSuggester
 import com.papersnap.studio.core.OoxmlExporter
@@ -70,6 +72,7 @@ import com.papersnap.studio.data.VoiceMemoRecorder
 import com.papersnap.studio.reminders.ReminderScheduler
 import com.papersnap.studio.ui.components.CameraScanMode
 import com.papersnap.studio.ui.components.ExportSheetMode
+import com.papersnap.studio.widget.ExpenseWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -214,6 +217,11 @@ data class PaperSnapUiState(
     val showDiffDialog: Boolean = false,
     val showQrGeneratorDialog: Boolean = false,
     val showExpenseDashboardDialog: Boolean = false,
+    val showReorderDialog: Boolean = false,
+    val showDocumentViewer: Boolean = false,
+    val showMarginTrimDialog: Boolean = false,
+    val batchWatermarkTargetIds: Set<String>? = null,
+    val showExpiryChecklistDialog: Boolean = false,
     val isRecordingVoiceMemo: Boolean = false,
     val isPlayingVoiceMemo: Boolean = false,
     val updateCheckStatus: String = "",
@@ -383,6 +391,23 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         if (settings.autoBackupEnabled && hasAutoPw && ExpiryReminderHelper.isBackupOverdue(settings)) {
             runAutoBackupIfDue(force = false)
         }
+        refreshExpenseWidget(remainingDocs)
+    }
+
+    private fun refreshExpenseWidget(documents: List<SavedDocument>) {
+        val summary = ExpenseAnalytics.summarize(documents)
+        val currentMonthKey = java.text.SimpleDateFormat("yyyy-MM", Locale.US).format(java.util.Date())
+        val bucket = summary.monthlyBuckets.firstOrNull { it.monthKey == currentMonthKey }
+        val monthLabel = java.text.SimpleDateFormat("MMM yyyy", Locale.US).format(java.util.Date())
+        runCatching {
+            ExpenseWidgetProvider.saveAndRefresh(
+                context = getApplication(),
+                monthLabel = monthLabel,
+                totalAmount = bucket?.totalAmount ?: 0.0,
+                gstAmount = bucket?.totalGst ?: 0.0,
+                billCount = bucket?.count ?: 0
+            )
+        }
     }
 
     private fun AppSettings.isSecurityLockActive(): Boolean =
@@ -415,6 +440,7 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
             delay(350)
             val snap = _uiState.value
             repository.saveLibrary(snap.documents, snap.activeDocumentId, snap.folders)
+            refreshExpenseWidget(snap.documents)
         }
     }
 
@@ -2374,6 +2400,8 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
     fun updateWatermarkOpacity(opacity: Float) = updatePdfSettings { it.copy(watermarkOpacity = opacity.coerceIn(0.06f, 0.85f)) }
     fun updateWatermarkAngleDeg(angle: Float) = updatePdfSettings { it.copy(watermarkAngleDeg = angle.coerceIn(-90f, 90f)) }
     fun updateAddBookmarks(enabled: Boolean) = updatePdfSettings { it.copy(addBookmarks = enabled) }
+    fun updateDarkReadingMode(enabled: Boolean) = updatePdfSettings { it.copy(darkReadingMode = enabled) }
+    fun updateBookletMode(enabled: Boolean) = updatePdfSettings { it.copy(bookletMode = enabled) }
     fun updateHeaderText(text: String) = updatePdfSettings { it.copy(headerText = text) }
     fun updateFooterText(text: String) = updatePdfSettings { it.copy(footerText = text) }
     fun updateAddDateStamp(enabled: Boolean) = updatePdfSettings { it.copy(addDateStamp = enabled) }
@@ -3597,14 +3625,20 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
             if (result.isSuccess) {
+                val prunedCount = if (settings.autoBackupKeepCount > 0) {
+                    withContext(Dispatchers.IO) {
+                        SafFolderWriter.pruneOldBackups(app, folderUri, settings.autoBackupKeepCount)
+                    }
+                } else 0
                 val updated = _uiState.value.appSettings.copy(lastBackupMillis = now)
                 repository.saveSettings(updated)
                 ReminderScheduler.scheduleBackupReminder(app, updated)
+                val pruneNote = if (prunedCount > 0) " · pruned $prunedCount old" else ""
                 _uiState.update {
                     it.copy(
                         appSettings = updated,
                         busyMessage = null,
-                        toastMessage = "Auto-backup saved: $fileName"
+                        toastMessage = "Auto-backup saved: $fileName$pruneNote"
                     )
                 }
             } else if (force) {
@@ -4411,6 +4445,223 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
                         updateReleaseUrl = null
                     )
                 }
+            }
+        }
+    }
+
+    // --- v1.3.0 Features ---
+
+    fun openReorderDialog() {
+        if (_uiState.value.pages.size >= 2) {
+            _uiState.update { it.copy(showReorderDialog = true) }
+        }
+    }
+
+    fun dismissReorderDialog() {
+        _uiState.update { it.copy(showReorderDialog = false) }
+    }
+
+    fun applyReorderedPages(reordered: List<DocumentPage>) {
+        if (reordered.isEmpty()) return
+        _uiState.update { state ->
+            state.copy(
+                pages = reordered,
+                showReorderDialog = false,
+                toastMessage = "Page order updated"
+            ).withActiveSynced(touchTimestamp = true, clearExportedPdf = true)
+        }
+        scheduleLibrarySave()
+    }
+
+    fun openDocumentViewer() {
+        if (_uiState.value.pages.isNotEmpty()) {
+            _uiState.update { it.copy(showDocumentViewer = true) }
+        }
+    }
+
+    fun dismissDocumentViewer() {
+        _uiState.update { it.copy(showDocumentViewer = false) }
+    }
+
+    fun openMarginTrimDialog() {
+        if (_uiState.value.pages.isNotEmpty()) {
+            _uiState.update { it.copy(showMarginTrimDialog = true) }
+        }
+    }
+
+    fun dismissMarginTrimDialog() {
+        _uiState.update { it.copy(showMarginTrimDialog = false) }
+    }
+
+    fun applyMarginTrim(topPct: Int, bottomPct: Int, leftPct: Int, rightPct: Int, applyAll: Boolean) {
+        val snap = _uiState.value
+        val targets = if (applyAll) snap.pages else listOfNotNull(snap.selectedPage)
+        if (targets.isEmpty()) return
+        _uiState.update { it.copy(showMarginTrimDialog = false, busyMessage = "Trimming margins…") }
+        viewModelScope.launch {
+            val results = repository.trimMarginsOnPages(targets, topPct, bottomPct, leftPct, rightPct)
+            val resultMap = results.toMap()
+            _uiState.update { state ->
+                val updatedPages = state.pages.map { p ->
+                    val res = resultMap[p.id] ?: return@map p
+                    p.copy(
+                        originalFileName = res.originalFileName,
+                        cropApplied = true,
+                        widthPx = res.widthPx,
+                        heightPx = res.heightPx,
+                        revision = p.revision + 1
+                    )
+                }
+                state.copy(
+                    pages = updatedPages,
+                    busyMessage = null,
+                    toastMessage = "Trimmed margins on ${results.size} page(s)"
+                ).withActiveSynced(touchTimestamp = true, clearExportedPdf = true)
+            }
+            scheduleLibrarySave()
+        }
+    }
+
+    fun openBatchWatermarkDialog(docIds: Set<String>) {
+        if (docIds.isNotEmpty()) {
+            _uiState.update { it.copy(batchWatermarkTargetIds = docIds) }
+        }
+    }
+
+    fun dismissBatchWatermarkDialog() {
+        _uiState.update { it.copy(batchWatermarkTargetIds = null) }
+    }
+
+    fun applyBatchWatermark(docIds: Set<String>, text: String, signatureId: String?, position: WatermarkPosition) {
+        val now = System.currentTimeMillis()
+        _uiState.update { state ->
+            val updatedDocs = state.documents.map { doc ->
+                if (doc.id in docIds) {
+                    doc.copy(
+                        pdfSettings = doc.pdfSettings.copy(
+                            watermarkText = text,
+                            watermarkSignatureId = signatureId,
+                            watermarkPosition = position
+                        ),
+                        lastExportedPdfPath = null,
+                        updatedAtMillis = now
+                    )
+                } else doc
+            }
+            val nextPdfSettings = if (state.activeDocumentId in docIds) {
+                state.pdfSettings.copy(
+                    watermarkText = text,
+                    watermarkSignatureId = signatureId,
+                    watermarkPosition = position
+                )
+            } else state.pdfSettings
+            state.copy(
+                documents = updatedDocs,
+                pdfSettings = nextPdfSettings,
+                batchWatermarkTargetIds = null,
+                toastMessage = "Applied watermark to ${docIds.size} doc(s)"
+            )
+        }
+        scheduleLibrarySave()
+    }
+
+    fun openExpiryChecklistDialog() {
+        _uiState.update { it.copy(showExpiryChecklistDialog = true) }
+    }
+
+    fun dismissExpiryChecklistDialog() {
+        _uiState.update { it.copy(showExpiryChecklistDialog = false) }
+    }
+
+    fun toggleDocumentRenewed(docId: String, renewed: Boolean) {
+        val now = System.currentTimeMillis()
+        _uiState.update { state ->
+            val updatedDocs = state.documents.map { doc ->
+                if (doc.id == docId) {
+                    doc.copy(
+                        renewedAtMillis = if (renewed) now else null,
+                        updatedAtMillis = now
+                    )
+                } else doc
+            }
+            state.copy(
+                documents = updatedDocs,
+                toastMessage = if (renewed) "Marked as renewed" else "Marked as pending renewal"
+            )
+        }
+        scheduleLibrarySave()
+    }
+
+    fun exportExpiryCalendarIcs() {
+        val ics = IcsCalendarExporter.buildExpiryCalendar(_uiState.value.documents)
+        viewModelScope.launch {
+            runCatching {
+                repository.exportPlainTextCacheFile("papersnap-expiries.ics", ics)
+            }.onSuccess { file ->
+                _uiState.update {
+                    it.copy(
+                        showExpiryChecklistDialog = false,
+                        shareImagesRequest = ShareImagesRequest(listOf(file), "text/calendar"),
+                        toastMessage = "Expiry calendar exported (.ics)"
+                    )
+                }
+            }.onFailure {
+                showToast("Could not export .ics calendar")
+            }
+        }
+    }
+
+    fun cleanSelectedPageOcrText() {
+        val page = _uiState.value.selectedPage ?: return
+        if (page.text.isBlank()) return
+        val cleaned = OcrTextCleaner.clean(page.text)
+        if (cleaned == page.text) {
+            showToast("OCR text already looks clean")
+        } else {
+            updateSelected { it.copy(text = cleaned) }
+            showToast("Cleaned OCR text (IDs, currency & spacing)")
+        }
+    }
+
+    fun exportStructuredTableCsvAndShare() {
+        val snap = _uiState.value
+        val selected = DocumentLibraryCodec.filterExportablePages(snap.pages, snap.excludedExportPageIds)
+        if (selected.isEmpty()) {
+            showToast("Select at least 1 page to export table")
+            return
+        }
+        val title = snap.activeDocument?.title ?: "Scan"
+        viewModelScope.launch {
+            _uiState.update { it.copy(exportBusy = true) }
+            runCatching {
+                repository.exportStructuredTableCsv(title, selected)
+            }.onSuccess { file ->
+                _uiState.update {
+                    it.copy(
+                        exportBusy = false,
+                        shareImagesRequest = ShareImagesRequest(listOf(file), "text/csv"),
+                        toastMessage = "Exported table CSV"
+                    )
+                }
+            }.onFailure {
+                _uiState.update { it.copy(exportBusy = false, toastMessage = "Table CSV export failed") }
+            }
+        }
+    }
+
+    fun exportSignaturePng(sig: SavedSignature) {
+        viewModelScope.launch {
+            runCatching {
+                repository.exportSignatureAsTransparentPng(sig)
+            }.onSuccess { file ->
+                _uiState.update {
+                    it.copy(
+                        shareImagesRequest = ShareImagesRequest(listOf(file), "image/png"),
+                        toastMessage = "Exported transparent PNG"
+                    )
+                }
+            }.onFailure {
+                showToast("Could not export signature PNG")
             }
         }
     }

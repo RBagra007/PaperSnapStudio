@@ -111,17 +111,21 @@ class ReminderReceiver : BroadcastReceiver() {
                 }
             }
             if (result.isSuccess) {
+                val pruned = if (settings.autoBackupKeepCount > 0) {
+                    SafFolderWriter.pruneOldBackups(context, folderUri, settings.autoBackupKeepCount)
+                } else 0
                 val updated = settings.copy(lastBackupMillis = now)
                 runCatching {
                     settingsFile.writeText(DocumentLibraryCodec.encodeSettings(updated), Charsets.UTF_8)
                 }
                 ReminderScheduler.scheduleBackupReminder(context, updated)
+                val pruneNote = if (pruned > 0) " (removed $pruned old)" else ""
                 showNotification(
                     context = context,
                     channelId = ReminderScheduler.CHANNEL_BACKUP,
                     notificationId = 90_002,
                     title = "Auto-Backup Saved",
-                    body = "Saved $fileName to ${settings.defaultSaveFolderLabel ?: "your default folder"}.",
+                    body = "Saved $fileName$pruneNote to ${settings.defaultSaveFolderLabel ?: "your default folder"}.",
                     openDocId = null
                 )
             } else {

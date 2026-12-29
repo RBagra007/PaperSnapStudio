@@ -101,7 +101,9 @@ data class AppSettings(
     val formPhone: String = "",
     val formEmail: String = "",
     val formAddress: String = "",
-    val formGstin: String = ""
+    val formGstin: String = "",
+    val accentTheme: AccentTheme = AccentTheme.EMERALD,
+    val autoBackupKeepCount: Int = 0
 )
 
 data class StorageBreakdown(
@@ -157,7 +159,9 @@ data class PdfExportSettings(
     val watermarkPosition: WatermarkPosition = WatermarkPosition.DIAGONAL,
     val watermarkOpacity: Float = 0.25f,
     val watermarkAngleDeg: Float = -32f,
-    val addBookmarks: Boolean = true
+    val addBookmarks: Boolean = true,
+    val darkReadingMode: Boolean = false,
+    val bookletMode: Boolean = false
 )
 
 data class PdfPageImage(

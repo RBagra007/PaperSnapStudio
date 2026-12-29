@@ -37,10 +37,10 @@ jobs:
             "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
           fi
 
-      - name: Set up Gradle 8.8
+      - name: Set up Gradle 8.10.2
         uses: gradle/actions/setup-gradle@v6.5.0
         with:
-          gradle-version: '8.8'
+          gradle-version: '8.10.2'
 
       - name: Decode optional release keystore
         env:
@@ -116,28 +116,23 @@ jobs:
 
           ## Highlights in ${TAG}
 
-          - **Custom Brand App Icon:** Updated adaptive (\`mipmap-anydpi-v26\`), monochrome (Android 13+ themed icon), and legacy launcher icons across \`mdpi\`–\`xxxhdpi\`.
-          - **New Smart & Productivity Tools (18 Features):**
-            - Visiting / Business Card contact parser + Save to Contacts & \`.vcf\` share
-            - Passport & Visa 300 DPI print sheet composer (\`India/EU\`, \`US Visa\`, \`PAN\`, \`Stamp\`, \`4×6\` / \`A4\`, background tint)
-            - Paper-color Magic Eraser (\`White\`, \`Cream\`, \`Gray\`) inside Markup Studio
-            - Auto border finger removal & curved book-page dewarping (non-destructive backup)
-            - A4 Multi-Document Proof Collage builder (\`2-up\`, \`3-up\`, \`4-up\` grid)
-            - External PDF Size Compressor (\`100KB\`/\`200KB\`/\`500KB\`/\`1MB\`)
-            - Advanced Watermarks (Logo/Stamp image, \`Diagonal\`/\`Center\`/\`Top-Right\`/\`Bottom-Right\`/\`Tiled\`, opacity & angle sliders)
-            - Quick Form Filler Profile (Settings + 1-tap \`✓\`/\`✗\`/Date/Name/Phone/Email/Address/GSTIN stamps)
-            - Offline Document OCR Diff Viewer (LCS line-by-line comparison)
-            - Embedded PDF text extraction on import + \`.txt\` & \`.md\` exports
-            - Offline QR Code Generator (\`Text\`, \`URL\`, \`Wi-Fi\`, \`UPI Pay\`, \`vCard\`, save PNG / stamp)
-            - Smart Auto-Classify after OCR (auto-folder/tag + Vault hint)
-            - Duplicate Page warning banner with 1-tap removal
-            - Expense & GST Analytics Dashboard (monthly chart, GST total, top vendors, CSV export)
-            - Real ISO 32000-1 PDF \`/Outlines\` bookmarks (with RC4-encrypted title support)
-            - Offline AAC Voice Memos attached per document (included in encrypted \`PSB2\` backups)
-            - Android Quick Settings pull-down tile (\`PaperSnap Scan\`)
-            - Manual GitHub Releases update checker in Settings
-          - **Persistent Release Signing:** Signed with the persistent PaperSnap Studio release keystore (\`CN=PaperSnap Studio, O=Raman Mehta\`, **v2 + v3** schemes), verified via \`apksigner\` and \`zipalign -c -P 16 4\` in CI so \`v1.2.0\` installs cleanly in-place over \`v1.1.1\`.
-          - **Build Verification:** \`testFullDebugUnitTest\` + \`testLiteDebugUnitTest\` (**81 / 81** tests each) + \`assembleLiteRelease\` + \`assembleFullRelease\`.
+          - **14 New Features & Polish in \`v1.3.0\`:**
+            - Long-press drag-and-drop **Page Reorder** dialog with multi-step Undo
+            - Smooth quadratic Bezier **Signature Smoothing** + transparent **PNG export** from Settings
+            - **Table Grid Detector** → structured \`.csv\` export (\`Table .CSV\` on Export screen)
+            - **Saddle-Stitch Booklet Print Order** (A4 2-up foldable spreads with blank padding)
+            - **Dark-Mode Reading PDF** (soft \`#14191D\` dark-slate inverted reading mode)
+            - Non-destructive **Page Margin Trimmer** (top/bottom/left/right % sliders, apply to page or all)
+            - **Batch Watermark** across multi-selected documents in Docs library
+            - **Expiry Renewal Checklist** with completion checkboxes & offline \`.ics\` calendar export (\`-7d\` & \`9 AM\` alarms)
+            - **Home-Screen Monthly Expense & GST Widget** (taps directly into Expense Dashboard)
+            - **5 Dynamic Accent Color Themes** (\`Emerald\`, \`Royal Blue\`, \`Amber\`, \`Slate\`, \`Rose\`) across Light & Dark palettes
+            - One-tap **OCR Text Cleanup** (fixes \`O/0\`, \`I/l/|/1\` in GSTIN, PAN, IFSC, currency amounts, de-hyphenates line breaks)
+            - **Auto-Backup Retention Pruning** (keep last \`All / 3 / 5 / 10 / 20\` timestamped backups)
+            - Full-screen pinch-to-zoom **Document Reader** with double-tap zoom, pan, and Night Reading mode
+            - CI upgraded to **Gradle \`8.10.2\`** (compatible with AGP \`8.5.2\`)
+          - **Persistent Release Signing:** Signed with the persistent PaperSnap Studio release keystore (\`CN=PaperSnap Studio, O=Raman Mehta\`, **v2 + v3** schemes), verified via \`apksigner\` and \`zipalign -c -P 16 4\` in CI so \`${TAG}\` installs cleanly in-place over \`v1.1.1\` / \`v1.2.0\`.
+          - **Build Verification:** \`testFullDebugUnitTest\` + \`testLiteDebugUnitTest\` (**89 / 89** tests across **10 suites** each) + \`assembleLiteRelease\` + \`assembleFullRelease\`.
 
           ---
           Made by **Raman Mehta** · \`mehta.raman1991@gmail.com\`

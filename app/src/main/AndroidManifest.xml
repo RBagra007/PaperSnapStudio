@@ -95,6 +95,19 @@
                 android:resource="@xml/papersnap_widget_info" />
         </receiver>
 
+        <!-- Home-screen Monthly Expense & GST Widget -->
+        <receiver
+            android:name=".widget.ExpenseWidgetProvider"
+            android:exported="true"
+            android:label="@string/expense_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/expense_widget_info" />
+        </receiver>
+
         <!-- Offline Expiry & Scheduled Backup Reminder Receiver -->
         <receiver
             android:name=".reminders.ReminderReceiver"

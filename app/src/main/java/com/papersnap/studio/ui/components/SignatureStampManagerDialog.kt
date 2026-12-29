@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Verified
@@ -110,6 +111,7 @@ fun SignatureStampManagerDialog(
     onUpdateSignature: (id: String, name: String, details: String, colorArgb: Long) -> Unit,
     onSetDefaultSignature: (SavedSignature) -> Unit,
     onDeleteSignature: (SavedSignature) -> Unit,
+    onExportSignaturePng: (SavedSignature) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var activeTab by remember { mutableStateOf(SignatureKind.SIGNATURE) }
@@ -292,6 +294,7 @@ fun SignatureStampManagerDialog(
                                 awaitingDeleteConfirm = confirmDeleteId == item.id,
                                 onSetDefault = { onSetDefaultSignature(item) },
                                 onEdit = { editTarget = item },
+                                onExportPng = { onExportSignaturePng(item) },
                                 onRequestDelete = { confirmDeleteId = item.id },
                                 onCancelDelete = { confirmDeleteId = null },
                                 onConfirmDelete = {
@@ -430,6 +433,7 @@ private fun SignatureManagerCard(
     awaitingDeleteConfirm: Boolean,
     onSetDefault: () -> Unit,
     onEdit: () -> Unit,
+    onExportPng: () -> Unit = {},
     onRequestDelete: () -> Unit,
     onCancelDelete: () -> Unit,
     onConfirmDelete: () -> Unit
@@ -576,6 +580,14 @@ private fun SignatureManagerCard(
                         Icon(Icons.Rounded.Edit, contentDescription = null, tint = PaperSnapColors.InkPrimary, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Edit", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                    }
+                    IconButton(onClick = onExportPng, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            Icons.Rounded.Share,
+                            contentDescription = "Export transparent PNG",
+                            tint = PaperSnapColors.BrandGreen,
+                            modifier = Modifier.size(17.dp)
+                        )
                     }
                     IconButton(onClick = onRequestDelete, modifier = Modifier.size(34.dp)) {
                         Icon(
@@ -1036,7 +1048,8 @@ internal fun SignatureDrawDialog(
                     drawRect(Color(0xFFDCE5E0), style = Stroke(width = 2.dp.toPx()))
                     drawLine(Color(0xFFE5ECE8), Offset(24f, size.height * 0.72f), Offset(size.width - 24f, size.height * 0.72f), 2f)
                     val all = if (currentStroke.size >= 2) strokes + listOf(currentStroke) else strokes
-                    all.forEach { st ->
+                    all.forEach { raw ->
+                        val st = com.papersnap.studio.core.SignatureSmoothing.smoothStroke(raw)
                         if (st.size < 2) return@forEach
                         path.reset()
                         path.moveTo(st[0].x * size.width, st[0].y * size.height)
@@ -1100,7 +1113,7 @@ internal fun SignatureDrawDialog(
                             id = UUID.randomUUID().toString(),
                             name = nameDraft.trim().ifBlank { "My Signature" },
                             colorArgb = sigColor,
-                            strokes = strokes.toList(),
+                            strokes = com.papersnap.studio.core.SignatureSmoothing.smoothAll(strokes.toList()),
                             details = detailsDraft.trim()
                         )
                     )

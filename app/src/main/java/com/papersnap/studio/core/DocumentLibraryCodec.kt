@@ -40,7 +40,8 @@ data class SavedDocument(
     val tags: List<String> = emptyList(),
     val deletedAtMillis: Long? = null,
     val expiryDateMillis: Long? = null,
-    val voiceMemoFileName: String? = null
+    val voiceMemoFileName: String? = null,
+    val renewedAtMillis: Long? = null
 ) {
     val pageCount: Int get() = pages.size
     val hasOcrText: Boolean get() = pages.any { it.text.isNotBlank() }
@@ -156,6 +157,11 @@ object DocumentLibraryCodec {
                 } else {
                     null
                 }
+                val renewedAt = if (obj.has("renewedAtMillis") && !obj.isNull("renewedAtMillis")) {
+                    obj.optLong("renewedAtMillis").takeIf { it > 0L }
+                } else {
+                    null
+                }
                 val tagsArr = obj.optJSONArray("tags")
                 val tags = if (tagsArr != null) {
                     buildList {
@@ -186,7 +192,8 @@ object DocumentLibraryCodec {
                         tags = tags,
                         deletedAtMillis = deletedAt,
                         expiryDateMillis = expiryAt,
-                        voiceMemoFileName = voiceMemoFileName
+                        voiceMemoFileName = voiceMemoFileName,
+                        renewedAtMillis = renewedAt
                     )
                 )
             }
@@ -363,6 +370,8 @@ object DocumentLibraryCodec {
         put("formEmail", settings.formEmail)
         put("formAddress", settings.formAddress)
         put("formGstin", settings.formGstin)
+        put("accentTheme", settings.accentTheme.wireValue)
+        put("autoBackupKeepCount", settings.autoBackupKeepCount)
     }.toString()
 
     fun decodeSettings(jsonText: String): AppSettings = runCatching {
@@ -434,7 +443,9 @@ object DocumentLibraryCodec {
             formPhone = o.optString("formPhone", ""),
             formEmail = o.optString("formEmail", ""),
             formAddress = o.optString("formAddress", ""),
-            formGstin = o.optString("formGstin", "")
+            formGstin = o.optString("formGstin", ""),
+            accentTheme = AccentTheme.fromWire(o.optString("accentTheme", "emerald")),
+            autoBackupKeepCount = o.optInt("autoBackupKeepCount", 0).coerceIn(0, 100)
         )
     }.getOrElse { AppSettings() }
 
@@ -479,6 +490,7 @@ object DocumentLibraryCodec {
         put("deletedAtMillis", doc.deletedAtMillis ?: JSONObject.NULL)
         put("expiryDateMillis", doc.expiryDateMillis ?: JSONObject.NULL)
         put("voiceMemoFileName", doc.voiceMemoFileName ?: JSONObject.NULL)
+        put("renewedAtMillis", doc.renewedAtMillis ?: JSONObject.NULL)
         put("pdfSettings", encodePdfSettings(doc.pdfSettings))
         put("pages", encodePages(doc.pages))
     }
@@ -531,6 +543,8 @@ object DocumentLibraryCodec {
         put("watermarkOpacity", s.watermarkOpacity.toDouble())
         put("watermarkAngleDeg", s.watermarkAngleDeg.toDouble())
         put("addBookmarks", s.addBookmarks)
+        put("darkReadingMode", s.darkReadingMode)
+        put("bookletMode", s.bookletMode)
     }
 
     private fun decodePdfSettings(obj: JSONObject?): PdfExportSettings {
@@ -561,7 +575,9 @@ object DocumentLibraryCodec {
             watermarkPosition = WatermarkPosition.fromWire(obj.optString("watermarkPosition", "diagonal")),
             watermarkOpacity = obj.optDouble("watermarkOpacity", 0.25).toFloat().coerceIn(0.06f, 0.85f),
             watermarkAngleDeg = obj.optDouble("watermarkAngleDeg", -32.0).toFloat().coerceIn(-90f, 90f),
-            addBookmarks = obj.optBoolean("addBookmarks", true)
+            addBookmarks = obj.optBoolean("addBookmarks", true),
+            darkReadingMode = obj.optBoolean("darkReadingMode", false),
+            bookletMode = obj.optBoolean("bookletMode", false)
         )
     }
 }

@@ -5,6 +5,7 @@
     <string name="brand_subtitle">DOCUMENT STUDIO</string>
     <string name="status_local">Local-first</string>
     <string name="widget_label">PaperSnap Quick Scan</string>
+    <string name="expense_widget_label">PaperSnap Monthly Expenses</string>
     <string name="shortcut_scan_short">Quick Scan</string>
     <string name="shortcut_scan_long">Scan document</string>
     <string name="shortcut_id_short">ID Card</string>

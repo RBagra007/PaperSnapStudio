@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import com.papersnap.studio.core.AppLanguage
 import com.papersnap.studio.core.AppSettings
 import com.papersnap.studio.core.BackupFileNaming
+import com.papersnap.studio.core.BackupRetentionHelper
 import com.papersnap.studio.core.DocumentFolder
 import com.papersnap.studio.core.DocumentNamingHelper
 import com.papersnap.studio.core.EnhancementFilter
@@ -214,13 +215,49 @@ fun SettingsDialog(
                         )
                     }
 
-                    // Theme selector
+                    // Theme & Accent color selector
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Appearance", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ThemeMode.entries.forEach { mode ->
                                 ChoicePill(mode.label, settings.themeMode == mode, Modifier.weight(1f)) {
                                     onSettingsChange(settings.copy(themeMode = mode))
+                                }
+                            }
+                        }
+                        Text("Accent color theme", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = PaperSnapColors.InkMuted)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            com.papersnap.studio.core.AccentTheme.entries.forEach { accent ->
+                                val selected = settings.accentTheme == accent
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .clickable { onSettingsChange(settings.copy(accentTheme = accent)) },
+                                    color = if (selected) PaperSnapColors.MintSoft else PaperSnapColors.CardAlt,
+                                    shape = RoundedCornerShape(9.dp),
+                                    border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) PaperSnapColors.BrandGreen else PaperSnapColors.LineHairline)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(12.dp)
+                                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                                .background(Color(accent.lightPrimary))
+                                        )
+                                        Text(
+                                            accent.label,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (selected) PaperSnapColors.MintInk else PaperSnapColors.InkPrimary
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -681,6 +718,17 @@ fun SettingsDialog(
                                     autoIntervalOptions.forEach { (days, label) ->
                                         ChoicePill(label, settings.autoBackupDays == days, Modifier.weight(1f)) {
                                             onSettingsChange(settings.copy(autoBackupDays = days))
+                                        }
+                                    }
+                                }
+                                Text("Keep last backups (auto-prune)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    BackupRetentionHelper.keepCountOptions.forEach { (count, label) ->
+                                        ChoicePill(label, settings.autoBackupKeepCount == count, Modifier) {
+                                            onSettingsChange(settings.copy(autoBackupKeepCount = count))
                                         }
                                     }
                                 }

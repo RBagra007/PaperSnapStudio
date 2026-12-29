@@ -112,7 +112,8 @@ object AnnotationRenderer {
                         strokePaint.color = sig.colorArgb.toInt()
                         strokePaint.alpha = 255
                         strokePaint.strokeWidth = (min(bw, bh) * 0.048f).coerceIn(2f, 10f)
-                        for (stroke in sig.strokes) {
+                        for (rawStroke in sig.strokes) {
+                            val stroke = com.papersnap.studio.core.SignatureSmoothing.smoothStroke(rawStroke)
                             if (stroke.size < 2) continue
                             path.reset()
                             path.moveTo(l + stroke[0].x * bw, t + stroke[0].y * bh)
@@ -300,5 +301,28 @@ object AnnotationRenderer {
             by += block
         }
         target.setPixels(pixels, 0, rw, l, t, rw, rh)
+    }
+
+    /**
+     * Inverts light paper pages into a comfortable dark-slate night-reading palette
+     * (`#14191D` background with soft `#E8EEF2` ink) to reduce eye strain & OLED power.
+     */
+    fun invertForDarkReading(target: Bitmap) {
+        val w = target.width
+        val h = target.height
+        val pixels = IntArray(w * h)
+        target.getPixels(pixels, 0, w, 0, 0, w, h)
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            val r = (c ushr 16) and 0xFF
+            val g = (c ushr 8) and 0xFF
+            val b = c and 0xFF
+            // Invert with gentle contrast curve mapped into [20..236]
+            val ir = 20 + ((255 - r) * 216) / 255
+            val ig = 25 + ((255 - g) * 211) / 255
+            val ib = 29 + ((255 - b) * 207) / 255
+            pixels[i] = (0xFF shl 24) or (ir shl 16) or (ig shl 8) or ib
+        }
+        target.setPixels(pixels, 0, w, 0, 0, w, h)
     }
 }

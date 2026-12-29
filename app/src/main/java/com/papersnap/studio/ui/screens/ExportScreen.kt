@@ -93,6 +93,8 @@ fun ExportScreen(
     onWatermarkOpacityChange: (Float) -> Unit = {},
     onWatermarkAngleChange: (Float) -> Unit = {},
     onAddBookmarksChange: (Boolean) -> Unit = {},
+    onDarkReadingModeChange: (Boolean) -> Unit = {},
+    onBookletModeChange: (Boolean) -> Unit = {},
     onHeaderChange: (String) -> Unit = {},
     onFooterChange: (String) -> Unit = {},
     onDateStampChange: (Boolean) -> Unit = {},
@@ -105,6 +107,7 @@ fun ExportScreen(
     onExportXlsx: () -> Unit = {},
     onExportReceiptCsv: () -> Unit = {},
     onExportText: (asMarkdown: Boolean) -> Unit = {},
+    onExportTableCsv: () -> Unit = {},
     onPrint: () -> Unit,
     onSharePdf: () -> Unit,
     onOpenPdf: () -> Unit,
@@ -446,25 +449,39 @@ fun ExportScreen(
                 ToggleOptionRow("Add page numbers", settings.addPageNumbers, onPageNumbersChange)
                 ToggleOptionRow("Add text as selectable PDF text", settings.addTextLayer, onTextLayerChange)
                 ToggleOptionRow("Add PDF outline bookmarks", settings.addBookmarks, onAddBookmarksChange)
+                ToggleOptionRow("Dark-mode reading PDF (inverted)", settings.darkReadingMode, onDarkReadingModeChange)
+                ToggleOptionRow("Booklet print order (A4 2-up)", settings.bookletMode, onBookletModeChange)
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     OutlinedButton(
                         onClick = { onExportText(false) },
                         enabled = selectedCount > 0 && !state.exportBusy,
                         modifier = Modifier.weight(1f).height(38.dp),
                         shape = RoundedCornerShape(9.dp),
-                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline),
+                        contentPadding = PaddingValues(horizontal = 6.dp)
                     ) {
-                        Text("Export .TXT", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                        Text("Export .TXT", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary, maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = { onExportText(true) },
                         enabled = selectedCount > 0 && !state.exportBusy,
                         modifier = Modifier.weight(1f).height(38.dp),
                         shape = RoundedCornerShape(9.dp),
-                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline),
+                        contentPadding = PaddingValues(horizontal = 6.dp)
                     ) {
-                        Text("Export .MD", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                        Text("Export .MD", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onExportTableCsv,
+                        enabled = selectedCount > 0 && !state.exportBusy,
+                        modifier = Modifier.weight(1f).height(38.dp),
+                        shape = RoundedCornerShape(9.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.BrandGreen.copy(alpha = 0.45f)),
+                        contentPadding = PaddingValues(horizontal = 6.dp)
+                    ) {
+                        Text("Table .CSV", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.BrandGreen, maxLines = 1)
                     }
                 }
 

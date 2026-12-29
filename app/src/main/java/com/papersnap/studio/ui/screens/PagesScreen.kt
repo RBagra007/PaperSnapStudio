@@ -108,6 +108,9 @@ fun PagesScreen(
     onOpenCollageDialog: () -> Unit = {},
     onOpenDiffDialog: () -> Unit = {},
     onOpenExpenseDashboard: () -> Unit = {},
+    onOpenReorderDialog: () -> Unit = {},
+    onOpenReader: () -> Unit = {},
+    onOpenMarginTrim: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
@@ -445,6 +448,49 @@ fun PagesScreen(
                 ) {
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
                         Text("Expenses", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                    }
+                }
+                if (state.pages.size >= 2) {
+                    Surface(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable(onClick = onOpenReorderDialog),
+                        color = PaperSnapColors.CardWhite,
+                        shape = RoundedCornerShape(9.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                            Text("Reorder", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                        }
+                    }
+                }
+                if (state.pages.isNotEmpty()) {
+                    Surface(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable(onClick = onOpenReader),
+                        color = PaperSnapColors.CardWhite,
+                        shape = RoundedCornerShape(9.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                            Text("Reader", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable(onClick = onOpenMarginTrim),
+                        color = PaperSnapColors.CardWhite,
+                        shape = RoundedCornerShape(9.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                            Text("Trim", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                        }
                     }
                 }
             }

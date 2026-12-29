@@ -112,16 +112,20 @@ import com.papersnap.studio.ui.PaperSnapViewModel
 import com.papersnap.studio.ui.StudioTab
 import com.papersnap.studio.ui.components.AboutDialog
 import com.papersnap.studio.ui.components.AppLockOverlay
+import com.papersnap.studio.ui.components.BatchWatermarkDialog
 import com.papersnap.studio.ui.components.BusinessCardDialog
 import com.papersnap.studio.ui.components.CameraScanMode
 import com.papersnap.studio.ui.components.CropStraightenDialog
 import com.papersnap.studio.ui.components.DocumentDiffDialog
+import com.papersnap.studio.ui.components.DocumentViewerDialog
 import com.papersnap.studio.ui.components.ExpenseDashboardDialog
+import com.papersnap.studio.ui.components.ExpiryChecklistDialog
 import com.papersnap.studio.ui.components.ExportActionSheetOverlay
 import com.papersnap.studio.ui.components.ExportSheetMode
 import com.papersnap.studio.ui.components.IdCardPreviewDialog
 import com.papersnap.studio.ui.components.InAppCameraDialog
 import com.papersnap.studio.ui.components.LocalSavedSignatures
+import com.papersnap.studio.ui.components.MarginTrimDialog
 import com.papersnap.studio.ui.components.PageMarkupDialog
 import com.papersnap.studio.ui.components.PaperSnapTopBar
 import com.papersnap.studio.ui.components.PassportPhotoDialog
@@ -130,6 +134,7 @@ import com.papersnap.studio.ui.components.PdfPageExtractorDialog
 import com.papersnap.studio.ui.components.ProofCollageDialog
 import com.papersnap.studio.ui.components.QrGeneratorDialog
 import com.papersnap.studio.ui.components.QrLogDialog
+import com.papersnap.studio.ui.components.ReorderPagesDialog
 import com.papersnap.studio.ui.components.SettingsDialog
 import com.papersnap.studio.ui.components.SignatureStampManagerDialog
 import com.papersnap.studio.ui.screens.DocsScreen
@@ -139,6 +144,7 @@ import com.papersnap.studio.ui.screens.PagesScreen
 import com.papersnap.studio.ui.screens.textFieldColors
 import com.papersnap.studio.ui.theme.PaperSnapColors
 import com.papersnap.studio.ui.theme.PaperSnapTheme
+import com.papersnap.studio.widget.ExpenseWidgetProvider
 import com.papersnap.studio.widget.PaperSnapWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -388,7 +394,10 @@ class MainActivity : ComponentActivity() {
             }
             val sigMap = state.signaturesMap
 
-            PaperSnapTheme(themeMode = state.appSettings.themeMode) {
+            PaperSnapTheme(
+                themeMode = state.appSettings.themeMode,
+                accentTheme = state.appSettings.accentTheme
+            ) {
                 CompositionLocalProvider(
                     LocalAppStrings provides appStrings,
                     LocalSavedSignatures provides sigMap
@@ -482,6 +491,9 @@ class MainActivity : ComponentActivity() {
             }
             PaperSnapWidgetProvider.ACTION_SCAN_QR -> {
                 launchCamera(createNewDocument = true, scanMode = CameraScanMode.QR_SCAN)
+            }
+            ExpenseWidgetProvider.ACTION_OPEN_EXPENSES -> {
+                viewModel.openExpenseDashboardDialog()
             }
             Intent.ACTION_VIEW -> {
                 val uri = intent.data ?: return
@@ -1141,7 +1153,9 @@ private fun PaperSnapApp(
                                     onOpenQrGenerator = viewModel::openQrGeneratorDialog,
                                     onOpenExpenseDashboard = viewModel::openExpenseDashboardDialog,
                                     onOpenDiffDialog = viewModel::openDiffDialog,
-                                    onOpenCollageDialog = viewModel::openCollageDialog
+                                    onOpenCollageDialog = viewModel::openCollageDialog,
+                                    onOpenExpiryChecklist = viewModel::openExpiryChecklistDialog,
+                                    onBulkWatermark = viewModel::openBatchWatermarkDialog
                                 )
                                 Spacer(modifier = Modifier.height(24.dp))
                             }
@@ -1179,7 +1193,10 @@ private fun PaperSnapApp(
                                         onDeleteVoiceMemo = viewModel::deleteVoiceMemo,
                                         onOpenCollageDialog = viewModel::openCollageDialog,
                                         onOpenDiffDialog = viewModel::openDiffDialog,
-                                        onOpenExpenseDashboard = viewModel::openExpenseDashboardDialog
+                                        onOpenExpenseDashboard = viewModel::openExpenseDashboardDialog,
+                                        onOpenReorderDialog = viewModel::openReorderDialog,
+                                        onOpenReader = viewModel::openDocumentViewer,
+                                        onOpenMarginTrim = viewModel::openMarginTrimDialog
                                     )
                                     Spacer(modifier = Modifier.height(24.dp))
                                 }
@@ -1226,7 +1243,10 @@ private fun PaperSnapApp(
                                         onRemoveFingers = viewModel::removeFingersOnSelected,
                                         onDewarpBook = viewModel::dewarpSelectedBookPage,
                                         onOpenPassportSheet = viewModel::openPassportDialog,
-                                        onOpenBusinessCard = viewModel::openBusinessCardDialog
+                                        onOpenBusinessCard = viewModel::openBusinessCardDialog,
+                                        onOpenReader = viewModel::openDocumentViewer,
+                                        onOpenMarginTrim = viewModel::openMarginTrimDialog,
+                                        onCleanOcrText = viewModel::cleanSelectedPageOcrText
                                     )
                                     ExportScreen(
                                         state = state,
@@ -1250,6 +1270,8 @@ private fun PaperSnapApp(
                                         onWatermarkOpacityChange = viewModel::updateWatermarkOpacity,
                                         onWatermarkAngleChange = viewModel::updateWatermarkAngleDeg,
                                         onAddBookmarksChange = viewModel::updateAddBookmarks,
+                                        onDarkReadingModeChange = viewModel::updateDarkReadingMode,
+                                        onBookletModeChange = viewModel::updateBookletMode,
                                         onHeaderChange = viewModel::updateHeaderText,
                                         onFooterChange = viewModel::updateFooterText,
                                         onDateStampChange = viewModel::updateAddDateStamp,
@@ -1261,6 +1283,7 @@ private fun PaperSnapApp(
                                         onExportDocx = viewModel::exportDocxAndShare,
                                         onExportXlsx = viewModel::exportXlsxAndShare,
                                         onExportReceiptCsv = viewModel::exportReceiptsCsvAndShare,
+                                        onExportTableCsv = viewModel::exportStructuredTableCsvAndShare,
                                         onExportText = viewModel::exportTxtOrMd,
                                         onPrint = viewModel::printCurrentDocument,
                                         onSharePdf = { state.lastExport?.let { onSharePdfPath(it.absolutePath, it.fileName) } },
@@ -1325,7 +1348,10 @@ private fun PaperSnapApp(
                             onRemoveFingers = viewModel::removeFingersOnSelected,
                             onDewarpBook = viewModel::dewarpSelectedBookPage,
                             onOpenPassportSheet = viewModel::openPassportDialog,
-                            onOpenBusinessCard = viewModel::openBusinessCardDialog
+                            onOpenBusinessCard = viewModel::openBusinessCardDialog,
+                            onOpenReader = viewModel::openDocumentViewer,
+                            onOpenMarginTrim = viewModel::openMarginTrimDialog,
+                            onCleanOcrText = viewModel::cleanSelectedPageOcrText
                         )
                     }
                 } else {
@@ -1389,7 +1415,9 @@ private fun PaperSnapApp(
                                 onOpenQrGenerator = viewModel::openQrGeneratorDialog,
                                 onOpenExpenseDashboard = viewModel::openExpenseDashboardDialog,
                                 onOpenDiffDialog = viewModel::openDiffDialog,
-                                onOpenCollageDialog = viewModel::openCollageDialog
+                                onOpenCollageDialog = viewModel::openCollageDialog,
+                                onOpenExpiryChecklist = viewModel::openExpiryChecklistDialog,
+                                onBulkWatermark = viewModel::openBatchWatermarkDialog
                             )
 
                             StudioTab.PAGES -> PagesScreen(
@@ -1424,7 +1452,10 @@ private fun PaperSnapApp(
                                 onDeleteVoiceMemo = viewModel::deleteVoiceMemo,
                                 onOpenCollageDialog = viewModel::openCollageDialog,
                                 onOpenDiffDialog = viewModel::openDiffDialog,
-                                onOpenExpenseDashboard = viewModel::openExpenseDashboardDialog
+                                onOpenExpenseDashboard = viewModel::openExpenseDashboardDialog,
+                                onOpenReorderDialog = viewModel::openReorderDialog,
+                                onOpenReader = viewModel::openDocumentViewer,
+                                onOpenMarginTrim = viewModel::openMarginTrimDialog
                             )
 
                             StudioTab.EXPORT -> ExportScreen(
@@ -1449,6 +1480,8 @@ private fun PaperSnapApp(
                                 onWatermarkOpacityChange = viewModel::updateWatermarkOpacity,
                                 onWatermarkAngleChange = viewModel::updateWatermarkAngleDeg,
                                 onAddBookmarksChange = viewModel::updateAddBookmarks,
+                                onDarkReadingModeChange = viewModel::updateDarkReadingMode,
+                                onBookletModeChange = viewModel::updateBookletMode,
                                 onHeaderChange = viewModel::updateHeaderText,
                                 onFooterChange = viewModel::updateFooterText,
                                 onDateStampChange = viewModel::updateAddDateStamp,
@@ -1460,6 +1493,7 @@ private fun PaperSnapApp(
                                 onExportDocx = viewModel::exportDocxAndShare,
                                 onExportXlsx = viewModel::exportXlsxAndShare,
                                 onExportReceiptCsv = viewModel::exportReceiptsCsvAndShare,
+                                onExportTableCsv = viewModel::exportStructuredTableCsvAndShare,
                                 onExportText = viewModel::exportTxtOrMd,
                                 onPrint = viewModel::printCurrentDocument,
                                 onSharePdf = { state.lastExport?.let { onSharePdfPath(it.absolutePath, it.fileName) } },
@@ -1969,6 +2003,7 @@ private fun PaperSnapApp(
                 onUpdateSignature = viewModel::updateSavedSignatureDetails,
                 onSetDefaultSignature = viewModel::setDefaultSignature,
                 onDeleteSignature = viewModel::deleteSavedSignature,
+                onExportSignaturePng = viewModel::exportSignaturePng,
                 onDismiss = viewModel::dismissSignatureManager
             )
         }
@@ -2068,6 +2103,64 @@ private fun PaperSnapApp(
                 summary = summary,
                 onDismiss = viewModel::dismissExpenseDashboardDialog,
                 onExportCsv = viewModel::exportExpenseDashboardCsv
+            )
+        }
+
+        // Long-press drag-and-drop page reorder dialog
+        if (state.showReorderDialog && state.pages.size >= 2) {
+            ReorderPagesDialog(
+                pages = state.pages,
+                repository = viewModel.repository,
+                onApply = viewModel::applyReorderedPages,
+                onDismiss = viewModel::dismissReorderDialog
+            )
+        }
+
+        // Full-screen pinch-to-zoom reader with night reading mode
+        if (state.showDocumentViewer && state.pages.isNotEmpty()) {
+            val initialIdx = state.pages.indexOfFirst { it.id == state.selectedPageId }.coerceAtLeast(0)
+            Dialog(
+                onDismissRequest = viewModel::dismissDocumentViewer,
+                properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+            ) {
+                DocumentViewerDialog(
+                    pages = state.pages,
+                    initialIndex = initialIdx,
+                    signatures = state.signaturesMap,
+                    repository = viewModel.repository,
+                    onDismiss = viewModel::dismissDocumentViewer
+                )
+            }
+        }
+
+        // Non-destructive page margin trimmer
+        if (state.showMarginTrimDialog && state.pages.isNotEmpty()) {
+            MarginTrimDialog(
+                pageCount = state.pages.size,
+                onDismiss = viewModel::dismissMarginTrimDialog,
+                onApply = viewModel::applyMarginTrim
+            )
+        }
+
+        // Batch watermark dialog across selected docs
+        state.batchWatermarkTargetIds?.let { targetIds ->
+            BatchWatermarkDialog(
+                docCount = targetIds.size,
+                savedSignatures = state.savedSignatures,
+                onDismiss = viewModel::dismissBatchWatermarkDialog,
+                onApply = { text, sigId, position ->
+                    viewModel.applyBatchWatermark(targetIds, text, sigId, position)
+                }
+            )
+        }
+
+        // Expiry renewal checklist & offline .ics export
+        if (state.showExpiryChecklistDialog) {
+            ExpiryChecklistDialog(
+                documents = state.documents,
+                onToggleRenewed = viewModel::toggleDocumentRenewed,
+                onExportIcs = viewModel::exportExpiryCalendarIcs,
+                onDismiss = viewModel::dismissExpiryChecklistDialog
             )
         }
 

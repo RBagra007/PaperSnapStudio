@@ -3,6 +3,8 @@ package com.papersnap.studio.data
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
+import com.papersnap.studio.core.BackupFileMeta
+import com.papersnap.studio.core.BackupRetentionHelper
 import java.io.OutputStream
 
 /**
@@ -47,5 +49,38 @@ object SafFolderWriter {
             throw err
         }
         docUri
+    }
+
+    /** Deletes oldest `.papersnap.backup` files in [treeUriString] beyond [keepCount]. */
+    fun pruneOldBackups(context: Context, treeUriString: String, keepCount: Int): Int {
+        if (keepCount <= 0) return 0
+        return runCatching {
+            val treeUri = Uri.parse(treeUriString)
+            val resolver = context.contentResolver
+            val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED
+            )
+            val found = mutableListOf<BackupFileMeta>()
+            resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val docId = cursor.getString(0) ?: continue
+                    val name = cursor.getString(1) ?: continue
+                    val modified = cursor.getLong(2)
+                    found.add(BackupFileMeta(docId, name, modified))
+                }
+            }
+            var deleted = 0
+            BackupRetentionHelper.selectToPrune(found, keepCount).forEach { old ->
+                val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, old.id)
+                if (runCatching { DocumentsContract.deleteDocument(resolver, uri) }.getOrDefault(false)) {
+                    deleted++
+                }
+            }
+            deleted
+        }.getOrDefault(0)
     }
 }

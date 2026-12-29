@@ -49,13 +49,21 @@ Native offline-first Android document scanner and PDF studio built with **Kotlin
 - **PDF & Export Upgrades**: External PDF Size Compressor (`100KB`–`1MB`), Logo/Tiled/Opacity/Angle Watermarks, ISO 32000-1 PDF `/Outlines` Bookmarks, embedded PDF text extraction (`PDFTextStripper`), and `.txt` / `.md` exports (10 formats total).
 - **Productivity & Finance**: Offline QR Code Generator (`Text`, `URL`, `Wi-Fi`, `UPI Pay`, `vCard`), Smart Auto-Classify after OCR, Quick Form Filler Profile & 1-tap stamps, Offline OCR Diff Viewer, Expense & GST Analytics Dashboard + CSV export, Per-Document AAC Voice Memos (backed up in `PSB2`), Android Quick Settings Tile (`PaperSnap Scan`), and manual GitHub Releases update checker.
 
+## What's New in `v1.3.0`
+
+- **Smooth UX & Reader**: Long-press drag-and-drop **Page Reorder** with multi-step Undo, plus full-screen pinch-to-zoom **Document Reader** with double-tap zoom and Night Reading inverted mode.
+- **Signatures & Cleanup**: Midpoint quadratic Bezier **Signature Smoothing** with transparent **PNG export** from Settings, plus 1-tap **OCR Text Cleanup** (fixes `O/0`, `I/l/|/1` in GSTIN, PAN, IFSC, currency amounts, and line-break hyphenation).
+- **Print & Export Upgrades**: **Table Grid Detector** → structured `.csv` export (`Table .CSV`), **Saddle-Stitch Booklet Print Order** (A4 2-up foldable spreads), **Dark-Mode Reading PDF** (soft dark-slate inversion), and non-destructive **Page Margin Trimmer**.
+- **Batch, Finance & Productivity**: **Batch Watermark** across multi-selected docs, **Expiry Renewal Checklist** with offline `.ics` calendar export (`VALARM` `-7d` & `9 AM`), **Home-Screen Monthly Expense & GST Widget**, **5 Dynamic Accent Themes** (`Emerald`, `Royal Blue`, `Amber`, `Slate`, `Rose`) for Light & Dark modes, and **Auto-Backup Retention** (`Keep last 3/5/10/20` auto-prune).
+- **Build Upgrade**: CI upgraded to Gradle `8.10.2` (compatible with AGP `8.5.2`).
+
 ## Build & Test
 
 ```bash
 gradle testFullDebugUnitTest testLiteDebugUnitTest assembleLiteRelease assembleFullRelease --no-daemon --max-workers=2
 ```
 
-Unit tests: **81 tests** per flavor across 9 JVM test suites (`app/src/test/java/com/papersnap/studio/core/`).
+Unit tests: **89 tests** per flavor across 10 JVM test suites (`app/src/test/java/com/papersnap/studio/core/`).
 
 Optional release signing environment variables: `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` (falls back to debug keystore when unset).
 
@@ -67,4 +75,4 @@ R8 minified ABI-split APKs:
 
 Made by **Raman Mehta** · `mehta.raman1991@gmail.com`
 
-Package name: `com.papersnap.studio` (`minSdk = 24`, `targetSdk = 35`, `versionName = 1.2.0`, `versionCode = 4`)
+Package name: `com.papersnap.studio` (`minSdk = 24`, `targetSdk = 35`, `versionName = 1.3.0`, `versionCode = 5`)

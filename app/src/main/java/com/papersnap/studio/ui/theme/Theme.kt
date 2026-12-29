@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.papersnap.studio.core.AccentTheme
 import com.papersnap.studio.core.ThemeMode
 
 data class PaperSnapPalette(
@@ -96,6 +97,35 @@ private val DarkPalette = PaperSnapPalette(
     scrim = Color(0xCC030B09)
 )
 
+private fun applyAccent(base: PaperSnapPalette, accent: AccentTheme, isDark: Boolean): PaperSnapPalette {
+    if (accent == AccentTheme.EMERALD) return base
+    return if (isDark) {
+        base.copy(
+            forestDark = Color(accent.darkHeader),
+            brandGreen = Color(accent.darkPrimary),
+            mintSoft = Color(accent.darkSoftBg),
+            mintBorder = Color(accent.darkBorder),
+            mintInk = Color(accent.darkSoftInk),
+            mintHandle = Color(accent.lightHandle),
+            noticeBg = Color(accent.darkSoftBg),
+            noticeBorder = Color(accent.darkBorder),
+            noticeText = Color(accent.darkSoftInk)
+        )
+    } else {
+        base.copy(
+            forestDark = Color(accent.lightDarkHeader),
+            brandGreen = Color(accent.lightPrimary),
+            mintSoft = Color(accent.lightSoftBg),
+            mintBorder = Color(accent.lightBorder),
+            mintInk = Color(accent.lightSoftInk),
+            mintHandle = Color(accent.lightHandle),
+            noticeBg = Color(accent.lightSoftBg),
+            noticeBorder = Color(accent.lightBorder),
+            noticeText = Color(accent.lightSoftInk)
+        )
+    }
+}
+
 val LocalPaperSnapPalette = staticCompositionLocalOf { LightPalette }
 
 object PaperSnapColors {
@@ -138,6 +168,7 @@ private val PaperSnapTypography = Typography(
 @Composable
 fun PaperSnapTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
+    accentTheme: AccentTheme = AccentTheme.EMERALD,
     content: @Composable () -> Unit
 ) {
     val isDark = when (themeMode) {
@@ -145,7 +176,7 @@ fun PaperSnapTheme(
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
-    val palette = if (isDark) DarkPalette else LightPalette
+    val palette = applyAccent(if (isDark) DarkPalette else LightPalette, accentTheme, isDark)
     val colorScheme = if (isDark) {
         darkColorScheme(
             primary = palette.brandGreen,

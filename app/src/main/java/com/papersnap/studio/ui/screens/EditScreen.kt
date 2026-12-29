@@ -135,6 +135,9 @@ fun EditScreen(
     onDewarpBook: () -> Unit = {},
     onOpenPassportSheet: () -> Unit = {},
     onOpenBusinessCard: () -> Unit = {},
+    onOpenReader: () -> Unit = {},
+    onOpenMarginTrim: () -> Unit = {},
+    onCleanOcrText: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val page = state.selectedPage
@@ -504,6 +507,10 @@ fun EditScreen(
                     EditToolButton(Icons.Rounded.PictureAsPdf, "Passport Sheet", onOpenPassportSheet, Modifier.weight(1f))
                     EditToolButton(Icons.Rounded.DocumentScanner, "Card Contact", onOpenBusinessCard, Modifier.weight(1f))
                 }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EditToolButton(Icons.Rounded.Visibility, "Reader Mode", onOpenReader, Modifier.weight(1f))
+                    EditToolButton(Icons.Rounded.Crop, "Trim Margins", onOpenMarginTrim, Modifier.weight(1f))
+                }
 
                 if (page.originalFileName != null && page.cropApplied) {
                     OutlinedButton(
@@ -634,6 +641,16 @@ fun EditScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Text(
+                                    text = "Clean OCR",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PaperSnapColors.MintInk,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable(onClick = onCleanOcrText)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
                                 Text(
                                     text = if (selectTextMode) "Edit" else "Select",
                                     fontSize = 11.sp,
