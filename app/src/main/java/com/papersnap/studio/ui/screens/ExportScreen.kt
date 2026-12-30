@@ -112,6 +112,9 @@ fun ExportScreen(
     onSharePdf: () -> Unit,
     onOpenPdf: () -> Unit,
     onSavePdfCopy: () -> Unit,
+    onOpenOrBuildPdf: () -> Unit = onOpenPdf,
+    onSaveOrBuildPdf: () -> Unit = onSavePdfCopy,
+    onShareOrBuildPdf: () -> Unit = onSharePdf,
     onSaveProject: () -> Unit,
     onImportProject: () -> Unit,
     onRequestEncryptedBackup: () -> Unit = {},
@@ -487,48 +490,60 @@ fun ExportScreen(
 
                 val canOpenSheet = selectedCount > 0 || state.documents.any { !it.isTrashed && !it.isLocked }
                 val defaultFmt = state.appSettings.lastExportFormat
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Button(
                         onClick = { onOpenExportSheet(defaultFmt, ExportSheetMode.EXPORT_OR_SHARE) },
                         enabled = canOpenSheet && !state.exportBusy,
-                        modifier = Modifier.weight(1.1f).height(46.dp),
+                        modifier = Modifier.weight(1.1f).height(44.dp),
                         shape = RoundedCornerShape(11.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = PaperSnapColors.BrandGreen),
-                        contentPadding = PaddingValues(horizontal = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 4.dp)
                     ) {
                         if (state.exportBusy) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Wait…", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White, maxLines = 1)
+                            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = Color.White)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Wait…", fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = Color.White, maxLines = 1)
                         } else {
-                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(strings.exportAction, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = Color.White, maxLines = 1)
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(strings.exportAction, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color.White, maxLines = 1)
                         }
                     }
                     OutlinedButton(
                         onClick = { onOpenExportSheet(defaultFmt, ExportSheetMode.SAVE_ONLY) },
                         enabled = canOpenSheet && !state.exportBusy,
-                        modifier = Modifier.weight(1f).height(46.dp),
+                        modifier = Modifier.weight(1f).height(44.dp),
                         shape = RoundedCornerShape(11.dp),
                         border = BorderStroke(1.2.dp, PaperSnapColors.BrandGreen),
-                        contentPadding = PaddingValues(horizontal = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 4.dp)
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp), tint = PaperSnapColors.BrandGreen)
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(strings.saveAction, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = PaperSnapColors.BrandGreen, maxLines = 1)
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(14.dp), tint = PaperSnapColors.BrandGreen)
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(strings.saveAction, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = PaperSnapColors.BrandGreen, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenOrBuildPdf,
+                        enabled = (selectedCount > 0 || state.lastExport != null) && !state.exportBusy,
+                        modifier = Modifier.weight(0.95f).height(44.dp),
+                        shape = RoundedCornerShape(11.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.BrandGreen.copy(alpha = 0.6f)),
+                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp), tint = PaperSnapColors.MintInk)
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text("Open", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = PaperSnapColors.MintInk, maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = onPrint,
                         enabled = selectedCount > 0 && !state.exportBusy,
-                        modifier = Modifier.weight(1f).height(46.dp),
+                        modifier = Modifier.weight(0.95f).height(44.dp),
                         shape = RoundedCornerShape(11.dp),
                         border = BorderStroke(1.dp, PaperSnapColors.LineHairline),
-                        contentPadding = PaddingValues(horizontal = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 4.dp)
                     ) {
-                        Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(16.dp), tint = PaperSnapColors.InkPrimary)
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(strings.printAction, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = PaperSnapColors.InkPrimary, maxLines = 1)
+                        Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(14.dp), tint = PaperSnapColors.InkPrimary)
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(strings.printAction, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = PaperSnapColors.InkPrimary, maxLines = 1)
                     }
                 }
 
@@ -545,7 +560,9 @@ fun ExportScreen(
             }
         }
 
-        state.lastExport?.let { exported ->
+        // Separate dedicated PDF Quick Actions card (Open, Save, Share PDF)
+        if (selectedCount > 0 || state.lastExport != null) {
+            val readyExport = state.lastExport
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -554,13 +571,28 @@ fun ExportScreen(
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = PaperSnapColors.BrandGreen, modifier = Modifier.size(20.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = PaperSnapColors.BrandGreen,
+                            modifier = Modifier.size(20.dp)
+                        )
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
-                            Text(exported.fileName, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.MintInk)
-                            val lockTag = if (exported.isEncrypted) " · Password-locked" else ""
                             Text(
-                                "${exported.pageCount} sheet(s) · ${"%.0f".format((exported.sizeBytes / 1024.0).coerceAtLeast(1.0))} KB$lockTag",
+                                text = readyExport?.fileName ?: "PDF Quick Actions",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PaperSnapColors.MintInk
+                            )
+                            val subtitle = if (readyExport != null) {
+                                val lockTag = if (readyExport.isEncrypted) " · Password-locked" else ""
+                                "${readyExport.pageCount} sheet(s) · ${"%.0f".format((readyExport.sizeBytes / 1024.0).coerceAtLeast(1.0))} KB$lockTag"
+                            } else {
+                                "1-tap Open, Save, or Share PDF for $selectedCount selected page(s)"
+                            }
+                            Text(
+                                text = subtitle,
                                 fontSize = 11.5.sp,
                                 color = PaperSnapColors.NoticeText
                             )
@@ -568,39 +600,42 @@ fun ExportScreen(
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
-                            onClick = onSharePdf,
+                            onClick = if (readyExport != null) onOpenPdf else onOpenOrBuildPdf,
+                            enabled = !state.exportBusy,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = PaperSnapColors.BrandGreen),
-                            contentPadding = PaddingValues(horizontal = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 4.dp)
                         ) {
-                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Share", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text("Open PDF", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
                         }
                         OutlinedButton(
-                            onClick = onOpenPdf,
+                            onClick = if (readyExport != null) onSavePdfCopy else onSaveOrBuildPdf,
+                            enabled = !state.exportBusy,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, PaperSnapColors.BrandGreen.copy(alpha = 0.5f)),
+                            border = BorderStroke(1.dp, PaperSnapColors.BrandGreen.copy(alpha = 0.55f)),
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = PaperSnapColors.CardWhite),
-                            contentPadding = PaddingValues(horizontal = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 4.dp)
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp), tint = PaperSnapColors.MintInk)
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp), tint = PaperSnapColors.MintInk)
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Open", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.MintInk)
+                            Text("Save PDF", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.MintInk, maxLines = 1)
                         }
                         OutlinedButton(
-                            onClick = onSavePdfCopy,
+                            onClick = if (readyExport != null) onSharePdf else onShareOrBuildPdf,
+                            enabled = !state.exportBusy,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, PaperSnapColors.BrandGreen.copy(alpha = 0.5f)),
+                            border = BorderStroke(1.dp, PaperSnapColors.BrandGreen.copy(alpha = 0.55f)),
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = PaperSnapColors.CardWhite),
-                            contentPadding = PaddingValues(horizontal = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 4.dp)
                         ) {
-                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp), tint = PaperSnapColors.MintInk)
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp), tint = PaperSnapColors.MintInk)
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Save", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.MintInk)
+                            Text("Share PDF", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.MintInk, maxLines = 1)
                         }
                     }
                 }

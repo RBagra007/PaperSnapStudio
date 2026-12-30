@@ -3,8 +3,10 @@ package com.papersnap.studio.ui.screens
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -73,8 +75,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -89,12 +93,15 @@ import com.papersnap.studio.core.PrivacyDetector
 import com.papersnap.studio.data.PageRepository
 import com.papersnap.studio.ui.PaperSnapUiState
 import com.papersnap.studio.ui.components.LocalSavedSignatures
+import com.papersnap.studio.ui.components.OptionHint
+import com.papersnap.studio.ui.components.OptionHintDialog
 import com.papersnap.studio.ui.components.StudioCard
 import com.papersnap.studio.ui.components.TransformedPageImage
 import com.papersnap.studio.ui.theme.PaperSnapColors
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun EditScreen(
     state: PaperSnapUiState,
@@ -110,6 +117,7 @@ fun EditScreen(
     onSharpnessChange: (Int) -> Unit = {},
     onAntiGlareChange: (Boolean) -> Unit = {},
     onBwThresholdChange: (Int) -> Unit,
+    onSliderCommit: () -> Unit = {},
     onApplyFilterToAll: () -> Unit,
     onUndoEdit: () -> Unit = {},
     onRedoEdit: () -> Unit = {},
@@ -142,12 +150,23 @@ fun EditScreen(
 ) {
     val page = state.selectedPage
     val strings = LocalAppStrings.current
+    val haptics = LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
     val signatures = LocalSavedSignatures.current
     var compareMode by remember { mutableStateOf(false) }
     var holdOriginal by remember { mutableStateOf(false) }
     var selectTextMode by remember { mutableStateOf(false) }
     var splitRatio by remember { mutableFloatStateOf(0.5f) }
+    var activeHint by remember { mutableStateOf<OptionHint?>(null) }
+
+    fun showHint(title: String, detail: String) {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        activeHint = OptionHint(title, detail)
+    }
+
+    activeHint?.let { hint ->
+        OptionHintDialog(hint = hint, onDismiss = { activeHint = null })
+    }
 
     Column(
         modifier = if (pinPreview) modifier.fillMaxSize() else modifier.fillMaxWidth(),
@@ -210,7 +229,17 @@ fun EditScreen(
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = onUndoEdit, enabled = state.canUndoPageEdit, modifier = Modifier.size(32.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .combinedClickable(
+                                        enabled = state.canUndoPageEdit,
+                                        onClick = onUndoEdit,
+                                        onLongClick = { showHint("Undo", "Steps back through your last edit (filters, sliders, rotation, OCR clean, text changes, markup, crop).") }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Icon(
                                     Icons.AutoMirrored.Rounded.Undo,
                                     contentDescription = "Undo",
@@ -218,7 +247,17 @@ fun EditScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
-                            IconButton(onClick = onRedoEdit, enabled = state.canRedoPageEdit, modifier = Modifier.size(32.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .combinedClickable(
+                                        enabled = state.canRedoPageEdit,
+                                        onClick = onRedoEdit,
+                                        onLongClick = { showHint("Redo", "Re-applies the last edit step you undid on this page.") }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Icon(
                                     Icons.AutoMirrored.Rounded.Redo,
                                     contentDescription = "Redo",
@@ -257,7 +296,10 @@ fun EditScreen(
                                 modifier = Modifier
                                     .padding(end = if (pinPreview) 4.dp else 4.dp)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .clickable { compareMode = !compareMode },
+                                    .combinedClickable(
+                                        onClick = { compareMode = !compareMode },
+                                        onLongClick = { showHint("Before / After Compare", "Splits the preview with a draggable divider so you can compare the original scan against your enhanced edits.") }
+                                    ),
                                 shape = RoundedCornerShape(8.dp),
                                 color = if (compareMode) PaperSnapColors.MintSoft else PaperSnapColors.CardAlt,
                                 border = BorderStroke(1.dp, if (compareMode) PaperSnapColors.BrandGreen else PaperSnapColors.LineHairline)
@@ -411,7 +453,10 @@ fun EditScreen(
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
-                                    .clickable(onClick = onApplyFilterToAll)
+                                    .combinedClickable(
+                                        onClick = onApplyFilterToAll,
+                                        onLongClick = { showHint(strings.applyToAll, "Copies the current page's filter, contrast, brightness, sharpness, saturation, anti-glare, and B&W settings to every page in this document.") }
+                                    )
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -427,11 +472,22 @@ fun EditScreen(
                     ) {
                         EnhancementFilter.entries.forEach { filter ->
                             val active = page.filter == filter
+                            val hintText = when (filter) {
+                                EnhancementFilter.ORIGINAL -> "Keeps the photo colors exactly as captured with no enhancement filter."
+                                EnhancementFilter.WHITEPAPER -> "Brightens background paper to crisp white and sharpens dark text for printing."
+                                EnhancementFilter.WHITEBOARD -> "Balances glare and boosts ink contrast for classroom whiteboards and notes."
+                                EnhancementFilter.GRAY -> "Converts the scan to clean grayscale shades for smaller, readable documents."
+                                EnhancementFilter.BW -> "Sharp pure black-and-white scan ideal for photocopies, faxes, and forms."
+                                EnhancementFilter.COLOR -> "Boosts color vibrancy and clarity for receipts, diagrams, and ID cards."
+                            }
                             Surface(
                                 modifier = Modifier
                                     .height(38.dp)
                                     .clip(RoundedCornerShape(9.dp))
-                                    .clickable { onFilterChange(filter) },
+                                    .combinedClickable(
+                                        onClick = { onFilterChange(filter) },
+                                        onLongClick = { showHint(filter.label, hintText) }
+                                    ),
                                 color = if (active) PaperSnapColors.MintSoft else PaperSnapColors.CardAlt,
                                 shape = RoundedCornerShape(9.dp),
                                 border = BorderStroke(1.dp, if (active) PaperSnapColors.BrandGreen else PaperSnapColors.LineHairline)
@@ -450,18 +506,24 @@ fun EditScreen(
                 }
 
                 if (page.filter == EnhancementFilter.BW) {
-                    LabeledSlider("B&W threshold", page.bwThreshold, 60f..220f, suffix = "", onValueChange = onBwThresholdChange)
+                    LabeledSlider("B&W threshold", page.bwThreshold, 60f..220f, suffix = "", onValueChange = onBwThresholdChange, onValueChangeFinished = onSliderCommit)
                 }
 
-                LabeledSlider("Contrast", page.contrast, 70f..170f, onValueChange = onContrastChange)
-                LabeledSlider("Brightness", page.bright, 70f..140f, onValueChange = onBrightnessChange)
-                LabeledSlider("Sharpness", page.sharpness, 0f..100f, onValueChange = onSharpnessChange)
+                LabeledSlider("Contrast", page.contrast, 70f..170f, onValueChange = onContrastChange, onValueChangeFinished = onSliderCommit)
+                LabeledSlider("Brightness", page.bright, 70f..140f, onValueChange = onBrightnessChange, onValueChangeFinished = onSliderCommit)
+                LabeledSlider("Sharpness", page.sharpness, 0f..100f, onValueChange = onSharpnessChange, onValueChangeFinished = onSliderCommit)
                 if (page.filter != EnhancementFilter.GRAY && page.filter != EnhancementFilter.BW) {
-                    LabeledSlider("Saturation", page.saturation, 0f..180f, onValueChange = onSaturationChange)
+                    LabeledSlider("Saturation", page.saturation, 0f..180f, onValueChange = onSaturationChange, onValueChangeFinished = onSliderCommit)
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth().clickable { onAntiGlareChange(!page.antiGlare) }.padding(vertical = 2.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .combinedClickable(
+                            onClick = { onAntiGlareChange(!page.antiGlare) },
+                            onLongClick = { showHint("Anti-glare", "Reduces harsh camera flash shine on laminated ID cards, plastic covers, and glossy bills.") }
+                        )
+                        .padding(vertical = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -481,35 +543,59 @@ fun EditScreen(
                     )
                 }
 
-                // Geometry + Markup actions
+                // Geometry + Markup actions (hold any button to view what it does)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EditToolButton(Icons.AutoMirrored.Rounded.RotateRight, strings.rotate90, onRotate, Modifier.weight(1f))
+                    EditToolButton(Icons.AutoMirrored.Rounded.RotateRight, strings.rotate90, onRotate, Modifier.weight(1f)) {
+                        showHint(strings.rotate90, "Rotates the current page 90° clockwise. Can be undone anytime with Undo.")
+                    }
                     EditToolButton(
                         icon = Icons.Rounded.Crop,
                         label = if (page.originalFileName != null) strings.recrop else strings.crop,
                         onClick = onCrop,
                         modifier = Modifier.weight(1f)
-                    )
+                    ) {
+                        showHint(strings.crop, "Opens manual perspective crop with 4 corner + 4 edge handles and a magnifier loupe. Original stays safely backed up.")
+                    }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EditToolButton(Icons.Rounded.AutoFixHigh, strings.detectEdges, onDetectCorners, Modifier.weight(1f))
-                    EditToolButton(Icons.Rounded.Draw, strings.markupSign, onOpenMarkup, Modifier.weight(1f))
+                    EditToolButton(Icons.Rounded.AutoFixHigh, strings.detectEdges, onDetectCorners, Modifier.weight(1f)) {
+                        showHint(strings.detectEdges, "Automatically detects document borders and opens perspective crop pre-aligned to the corners.")
+                    }
+                    EditToolButton(Icons.Rounded.Draw, strings.markupSign, onOpenMarkup, Modifier.weight(1f)) {
+                        showHint(strings.markupSign, "Opens Markup Studio to draw, highlight, erase, redact sensitive numbers, add e-signatures, tick/cross (✗), date, or multi-line text boxes.")
+                    }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EditToolButton(Icons.AutoMirrored.Rounded.MenuBook, strings.bookSplit, onSplitBook, Modifier.weight(1f))
-                    EditToolButton(Icons.AutoMirrored.Rounded.ReceiptLong, strings.extractReceipt, onExtractReceipt, Modifier.weight(1f))
+                    EditToolButton(Icons.AutoMirrored.Rounded.MenuBook, strings.bookSplit, onSplitBook, Modifier.weight(1f)) {
+                        showHint(strings.bookSplit, "Splits a wide two-page book spread photo down the middle into two separate portrait pages.")
+                    }
+                    EditToolButton(Icons.AutoMirrored.Rounded.ReceiptLong, strings.extractReceipt, onExtractReceipt, Modifier.weight(1f)) {
+                        showHint(strings.extractReceipt, "Extracts vendor name, date, total amount, and GST from this receipt's OCR text for expense tracking.")
+                    }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EditToolButton(Icons.Rounded.AutoFixHigh, "Remove Fingers", onRemoveFingers, Modifier.weight(1f))
-                    EditToolButton(Icons.AutoMirrored.Rounded.MenuBook, "Dewarp Book", onDewarpBook, Modifier.weight(1f))
+                    EditToolButton(Icons.Rounded.AutoFixHigh, "Remove Fingers", onRemoveFingers, Modifier.weight(1f)) {
+                        showHint("Remove Fingers", "Detects and cleans up fingers visible along the outer borders of the scanned page.")
+                    }
+                    EditToolButton(Icons.AutoMirrored.Rounded.MenuBook, "Dewarp Book", onDewarpBook, Modifier.weight(1f)) {
+                        showHint("Dewarp Book", "Flattens curved lines near a book spine so pages read straighter and cleaner.")
+                    }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EditToolButton(Icons.Rounded.PictureAsPdf, "Passport Sheet", onOpenPassportSheet, Modifier.weight(1f))
-                    EditToolButton(Icons.Rounded.DocumentScanner, "Card Contact", onOpenBusinessCard, Modifier.weight(1f))
+                    EditToolButton(Icons.Rounded.PictureAsPdf, "Passport Sheet", onOpenPassportSheet, Modifier.weight(1f)) {
+                        showHint("Passport Sheet", "Tiles this portrait photo onto a 300 DPI printable 4×6 or A4 sheet (India/EU, US Visa, PAN, Stamp) with Create & Open PDF options.")
+                    }
+                    EditToolButton(Icons.Rounded.DocumentScanner, "Card Contact", onOpenBusinessCard, Modifier.weight(1f)) {
+                        showHint("Card Contact", "Parses phone, email, company, and address from a business card scan so you can save to Contacts or share .vcf.")
+                    }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EditToolButton(Icons.Rounded.Visibility, "Reader Mode", onOpenReader, Modifier.weight(1f))
-                    EditToolButton(Icons.Rounded.Crop, "Trim Margins", onOpenMarginTrim, Modifier.weight(1f))
+                    EditToolButton(Icons.Rounded.Visibility, "Reader Mode", onOpenReader, Modifier.weight(1f)) {
+                        showHint("Reader Mode", "Opens full-screen pinch-to-zoom reader with double-tap zoom and Night Reading inverted colors.")
+                    }
+                    EditToolButton(Icons.Rounded.Crop, "Trim Margins", onOpenMarginTrim, Modifier.weight(1f)) {
+                        showHint("Trim Margins", "Shaves extra white borders, headers, or footers non-destructively from this page or all pages.")
+                    }
                 }
 
                 if (page.originalFileName != null && page.cropApplied) {
@@ -850,24 +936,38 @@ private fun BeforeAfterCompareView(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EditToolButton(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null
 ) {
-    OutlinedButton(
-        onClick = onClick,
-        modifier = modifier.height(42.dp),
+    val clickMod = if (onLongClick != null) {
+        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    } else {
+        Modifier.clickable(onClick = onClick)
+    }
+    Surface(
+        modifier = modifier
+            .height(42.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .then(clickMod),
         shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, PaperSnapColors.LineHairline),
-        colors = ButtonDefaults.outlinedButtonColors(containerColor = PaperSnapColors.CardAlt),
-        contentPadding = PaddingValues(horizontal = 8.dp)
+        color = PaperSnapColors.CardAlt,
+        border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
     ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp), tint = PaperSnapColors.InkPrimary)
-        Spacer(modifier = Modifier.width(5.dp))
-        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary, maxLines = 1)
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp), tint = PaperSnapColors.InkPrimary)
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary, maxLines = 1)
+        }
     }
 }
 
@@ -877,7 +977,8 @@ fun LabeledSlider(
     value: Int,
     valueRange: ClosedFloatingPointRange<Float>,
     suffix: String = "%",
-    onValueChange: (Int) -> Unit
+    onValueChange: (Int) -> Unit,
+    onValueChangeFinished: () -> Unit = {}
 ) {
     Column {
         Row(
@@ -891,6 +992,7 @@ fun LabeledSlider(
         Slider(
             value = value.toFloat(),
             onValueChange = { onValueChange(it.roundToInt()) },
+            onValueChangeFinished = onValueChangeFinished,
             valueRange = valueRange,
             colors = SliderDefaults.colors(
                 thumbColor = PaperSnapColors.BrandGreen,

@@ -147,16 +147,25 @@ object AnnotationRenderer {
                     strokePaint.strokeWidth = (minDim * 0.0045f).coerceIn(2f, 6f)
                     canvas.drawRoundRect(RectF(l, t, l + boxW, t + boxH), 8f, 8f, strokePaint)
 
+                    val lines = label.lines().map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf(label) }
                     textPaint.color = colorInt
                     textPaint.alpha = 240
-                    val targetTextSize = (boxH * 0.44f).coerceIn(14f, minDim * 0.07f)
+                    val maxLineHeight = (boxH * 0.78f / lines.size).coerceAtLeast(10f)
+                    var targetTextSize = min(maxLineHeight * 0.78f, minDim * 0.07f).coerceAtLeast(12f)
                     textPaint.textSize = targetTextSize
-                    val measured = textPaint.measureText(label)
-                    if (measured > boxW * 0.88f && measured > 1f) {
-                        textPaint.textSize = targetTextSize * (boxW * 0.88f / measured)
+                    val widest = lines.maxOfOrNull { textPaint.measureText(it) } ?: 1f
+                    if (widest > boxW * 0.88f && widest > 1f) {
+                        targetTextSize *= (boxW * 0.88f / widest)
+                        textPaint.textSize = targetTextSize
                     }
                     val fm = textPaint.fontMetrics
-                    canvas.drawText(label, cx, cy - (fm.ascent + fm.descent) * 0.5f, textPaint)
+                    val lineStep = fm.descent - fm.ascent
+                    val totalH = lineStep * lines.size
+                    var y = cy - totalH * 0.5f - fm.ascent
+                    for (line in lines) {
+                        canvas.drawText(line, cx, y, textPaint)
+                        y += lineStep
+                    }
                 }
             }
         }

@@ -10,6 +10,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -21,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.papersnap.studio.core.ExportResult
 import com.papersnap.studio.core.PassportBgTint
 import com.papersnap.studio.core.PassportPhotoLayoutEngine
 import com.papersnap.studio.core.PassportPhotoPreset
@@ -31,8 +33,11 @@ import kotlin.math.roundToInt
 fun PassportPhotoDialog(
     pageName: String,
     isBusy: Boolean,
+    lastPassportExport: ExportResult? = null,
     onDismiss: () -> Unit,
-    onCreateSheet: (PassportPhotoPreset, PassportSheetSize, PassportBgTint, Int) -> Unit
+    onCreateSheet: (PassportPhotoPreset, PassportSheetSize, PassportBgTint, Int) -> Unit,
+    onCreateAndOpenPdf: (PassportPhotoPreset, PassportSheetSize, PassportBgTint, Int) -> Unit = { p, s, b, c -> onCreateSheet(p, s, b, c) },
+    onOpenLastPdf: () -> Unit = {}
 ) {
     var preset by remember { mutableStateOf(PassportPhotoPreset.INDIA_EU) }
     var sheet by remember { mutableStateOf(PassportSheetSize.PHOTO_4X6) }
@@ -111,14 +116,32 @@ fun PassportPhotoDialog(
                         steps = (maxSlots - 2).coerceAtLeast(0)
                     )
                 }
+
+                if (lastPassportExport != null) {
+                    OutlinedButton(
+                        onClick = onOpenLastPdf,
+                        enabled = !isBusy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Open Ready PDF (${lastPassportExport.sizeBytes / 1024L} KB)")
+                    }
+                }
             }
         },
         confirmButton = {
-            Button(
-                enabled = !isBusy,
-                onClick = { onCreateSheet(preset, sheet, bgTint, copyCount) }
-            ) {
-                Text(if (isBusy) "Creating…" else "Create Sheet PDF")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    enabled = !isBusy,
+                    onClick = { onCreateAndOpenPdf(preset, sheet, bgTint, copyCount) }
+                ) {
+                    Text("Open PDF")
+                }
+                Button(
+                    enabled = !isBusy,
+                    onClick = { onCreateSheet(preset, sheet, bgTint, copyCount) }
+                ) {
+                    Text(if (isBusy) "Creating…" else "Create PDF")
+                }
             }
         },
         dismissButton = {

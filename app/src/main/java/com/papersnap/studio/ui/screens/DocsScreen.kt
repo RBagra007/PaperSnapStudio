@@ -86,6 +86,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.papersnap.studio.core.DocumentFolder
 import com.papersnap.studio.core.DocumentLibraryCodec
 import com.papersnap.studio.core.DocumentSortOrder
 import com.papersnap.studio.core.LibraryFilter
@@ -155,6 +156,8 @@ fun DocsScreen(
     onOpenCollageDialog: () -> Unit = {},
     onOpenExpiryChecklist: () -> Unit = {},
     onBulkWatermark: (Set<String>) -> Unit = {},
+    onManageFolders: () -> Unit = {},
+    onEditFolder: (DocumentFolder) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -540,7 +543,11 @@ fun DocsScreen(
                     label = if (count > 0) "${folder.name} ($count)" else folder.name,
                     selected = state.libraryFilter == LibraryFilter.Folder(folder.id),
                     dotColor = Color(folder.colorHex),
-                    onClick = { onFilterChange(LibraryFilter.Folder(folder.id)) }
+                    onClick = { onFilterChange(LibraryFilter.Folder(folder.id)) },
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onEditFolder(folder)
+                    }
                 )
             }
             usedTags.forEach { tag ->
@@ -566,6 +573,23 @@ fun DocsScreen(
                     Icon(Icons.Rounded.Add, contentDescription = "New folder", tint = PaperSnapColors.BrandGreen, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(3.dp))
                     Text("Folder", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.BrandGreen)
+                }
+            }
+            Surface(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = onManageFolders),
+                shape = RoundedCornerShape(999.dp),
+                color = PaperSnapColors.CardWhite,
+                border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Tune, contentDescription = "Manage folders", tint = PaperSnapColors.InkPrimary, modifier = Modifier.size(13.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Manage", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
                 }
             }
             if (state.trashedDocumentsCount > 0 || inTrash) {
@@ -770,17 +794,24 @@ fun DocsScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FolderChip(
     label: String,
     selected: Boolean,
     dotColor: Color?,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
+    val clickModifier = if (onLongClick != null) {
+        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    } else {
+        Modifier.clickable(onClick = onClick)
+    }
     Surface(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick),
+            .then(clickModifier),
         shape = RoundedCornerShape(999.dp),
         color = if (selected) PaperSnapColors.MintSoft else PaperSnapColors.CardWhite,
         border = BorderStroke(1.dp, if (selected) PaperSnapColors.BrandGreen else PaperSnapColors.LineHairline)

@@ -116,23 +116,23 @@ jobs:
 
           ## Highlights in ${TAG}
 
-          - **14 New Features & Polish in \`v1.3.0\`:**
-            - Long-press drag-and-drop **Page Reorder** dialog with multi-step Undo
-            - Smooth quadratic Bezier **Signature Smoothing** + transparent **PNG export** from Settings
-            - **Table Grid Detector** → structured \`.csv\` export (\`Table .CSV\` on Export screen)
-            - **Saddle-Stitch Booklet Print Order** (A4 2-up foldable spreads with blank padding)
-            - **Dark-Mode Reading PDF** (soft \`#14191D\` dark-slate inverted reading mode)
-            - Non-destructive **Page Margin Trimmer** (top/bottom/left/right % sliders, apply to page or all)
-            - **Batch Watermark** across multi-selected documents in Docs library
-            - **Expiry Renewal Checklist** with completion checkboxes & offline \`.ics\` calendar export (\`-7d\` & \`9 AM\` alarms)
-            - **Home-Screen Monthly Expense & GST Widget** (taps directly into Expense Dashboard)
-            - **5 Dynamic Accent Color Themes** (\`Emerald\`, \`Royal Blue\`, \`Amber\`, \`Slate\`, \`Rose\`) across Light & Dark palettes
-            - One-tap **OCR Text Cleanup** (fixes \`O/0\`, \`I/l/|/1\` in GSTIN, PAN, IFSC, currency amounts, de-hyphenates line breaks)
-            - **Auto-Backup Retention Pruning** (keep last \`All / 3 / 5 / 10 / 20\` timestamped backups)
-            - Full-screen pinch-to-zoom **Document Reader** with double-tap zoom, pan, and Night Reading mode
-            - CI upgraded to **Gradle \`8.10.2\`** (compatible with AGP \`8.5.2\`)
-          - **Persistent Release Signing:** Signed with the persistent PaperSnap Studio release keystore (\`CN=PaperSnap Studio, O=Raman Mehta\`, **v2 + v3** schemes), verified via \`apksigner\` and \`zipalign -c -P 16 4\` in CI so \`${TAG}\` installs cleanly in-place over \`v1.1.1\` / \`v1.2.0\`.
-          - **Build Verification:** \`testFullDebugUnitTest\` + \`testLiteDebugUnitTest\` (**89 / 89** tests across **10 suites** each) + \`assembleLiteRelease\` + \`assembleFullRelease\`.
+          - **Folder Management (Edit, Recolor, Safe Delete):**
+            - New **Manage** button next to \`+ Folder\` plus **long-press on any folder chip** (\`Bills\`, \`IDs\`, \`Notes\`, \`Receipts\`, or custom folders) to rename, recolor, or delete
+            - Duplicate-name protection & safe delete (all docs stay safe under \`All (No folder)\`)
+          - **Sign & Mark Upgrades:**
+            - Live auto-sized multi-line text rendering right inside stamp & text boxes
+            - Always-visible Quick bar with **Cross (\`✗\`)**, **Tick (\`✓\`)**, **Date**, and **\`+ Text Box\`** (\`Place on page\` / \`Use for drag\`)
+          - **Edit Studio Undo/Redo & Long-Press Hints:**
+            - Step-by-step **Undo / Redo** (up to **40 steps**) across filters, sliders (1 step per drag), text edits, rotation, OCR clean, crop, and markup
+            - **Long-press detail hints** on every Edit filter, tool, Undo/Redo, and Markup Studio tool/quick button
+          - **Open PDF Everywhere:**
+            - **\`Open PDF\`** option right inside **Passport Photo Sheet** alongside \`Create PDF\`
+            - **\`Open\`** added alongside \`Export / Save / Print\` on Export screen + dedicated **PDF Quick Actions** card (\`Open PDF\`, \`Save PDF\`, \`Share PDF\`)
+          - **Separate Vault Lock & App Lock Modes:**
+            - **App Lock (Whole App):** 4–6 digit PIN, custom alphanumeric Password, Fingerprint/Face Biometric, or Android Phone Lock
+            - **Separate Secret ID Vault Lock:** Independent PIN, custom Password, Fingerprint/Face, or Phone Lock (works even when App Lock is off)
+          - **Persistent Release Signing:** Signed with the persistent PaperSnap Studio release keystore (\`CN=PaperSnap Studio, O=Raman Mehta\`, **v2 + v3** schemes), verified via \`apksigner\` and \`zipalign -c -P 16 4\` in CI so \`${TAG}\` installs cleanly in-place over \`v1.1.1\` / \`v1.2.0\` / \`v1.3.0\`.
+          - **Build Verification:** \`testFullDebugUnitTest\` + \`testLiteDebugUnitTest\` (**97 / 97** tests across **12 suites** each) + \`assembleLiteRelease\` + \`assembleFullRelease\`.
 
           ---
           Made by **Raman Mehta** · \`mehta.raman1991@gmail.com\`

@@ -237,6 +237,8 @@ data class PaperSnapUiState(
     val showQrLogDialog: Boolean = false,
     val qrLogText: String = "",
     val showCreateFolderDialog: Boolean = false,
+    val showManageFoldersDialog: Boolean = false,
+    val editFolderTarget: DocumentFolder? = null,
     val showMergeDialog: Boolean = false,
     val preselectedMergeDocIds: Set<String> = emptySet(),
     val showSplitRangeDialog: Boolean = false,
@@ -252,6 +254,8 @@ data class PaperSnapUiState(
     val excludedExportPageIds: Set<Long> = emptySet(),
     val sharePdfRequest: SharePdfRequest? = null,
     val shareImagesRequest: ShareImagesRequest? = null,
+    val openPdfRequest: SharePdfRequest? = null,
+    val lastPassportExport: ExportResult? = null,
     val saveFileRequest: SaveFileRequest? = null,
     val saveMultipleFilesRequest: SaveMultipleFilesRequest? = null,
     val printPdfRequest: PrintPdfRequest? = null,
@@ -412,6 +416,10 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun AppSettings.isSecurityLockActive(): Boolean =
         appLockEnabled && (!appPinHash.isNullOrBlank() || useDeviceCredential)
+
+    private fun AppSettings.isVaultLockActive(): Boolean =
+        (vaultSeparateLockEnabled && (!vaultSecretHash.isNullOrBlank() || vaultUseDeviceCredential)) ||
+            isSecurityLockActive()
 
     override fun onCleared() {
         super.onCleared()
@@ -677,11 +685,19 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun openCreateFolderDialog() = _uiState.update { it.copy(showCreateFolderDialog = true) }
     fun dismissCreateFolderDialog() = _uiState.update { it.copy(showCreateFolderDialog = false) }
+    fun openManageFoldersDialog() = _uiState.update { it.copy(showManageFoldersDialog = true) }
+    fun dismissManageFoldersDialog() = _uiState.update { it.copy(showManageFoldersDialog = false) }
+    fun openEditFolderDialog(folder: DocumentFolder) = _uiState.update { it.copy(editFolderTarget = folder) }
+    fun dismissEditFolderDialog() = _uiState.update { it.copy(editFolderTarget = null) }
 
     fun createFolder(rawName: String, colorHex: Long) {
         val name = rawName.trim()
         if (name.isEmpty()) {
             showToast("Enter a folder name")
+            return
+        }
+        if (DocumentLibraryCodec.folderNameExists(_uiState.value.folders, name)) {
+            showToast("Folder \"$name\" already exists")
             return
         }
         val folder = DocumentFolder(UUID.randomUUID().toString().take(8), name, colorHex)
@@ -692,6 +708,68 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
                 libraryFilter = LibraryFilter.Folder(folder.id),
                 toastMessage = "Folder \"$name\" created"
             )
+        }
+        scheduleLibrarySave()
+    }
+
+    fun updateFolder(folderId: String, rawName: String, colorHex: Long) {
+        val name = rawName.trim()
+        if (name.isEmpty()) {
+            showToast("Enter a folder name")
+            return
+        }
+        val updatedFolders = DocumentLibraryCodec.updateFolder(
+            folders = _uiState.value.folders,
+            folderId = folderId,
+            rawName = name,
+            colorHex = colorHex
+        )
+        if (updatedFolders == null) {
+            showToast("A folder named \"$name\" already exists")
+            return
+        }
+        _uiState.update {
+            it.copy(
+                folders = updatedFolders,
+                editFolderTarget = null,
+                toastMessage = "Folder updated: \"$name\""
+            )
+        }
+        scheduleLibrarySave()
+    }
+
+    fun deleteFolder(folderId: String) {
+        val snap = _uiState.value
+        val target = snap.folders.firstOrNull { it.id == folderId } ?: return
+        val (updatedFolders, updatedDocs, movedCount) = DocumentLibraryCodec.deleteFolder(
+            folders = snap.folders,
+            documents = snap.documents,
+            folderId = folderId
+        )
+        val nextFilter = if (snap.libraryFilter == LibraryFilter.Folder(folderId)) {
+            LibraryFilter.All
+        } else {
+            snap.libraryFilter
+        }
+        val clearQuickTarget = snap.appSettings.quickScanFolderId == folderId
+        val nextSettings = if (clearQuickTarget) {
+            snap.appSettings.copy(quickScanFolderId = null)
+        } else {
+            snap.appSettings
+        }
+        val note = if (movedCount > 0) " · $movedCount doc(s) moved to All" else ""
+        _uiState.update {
+            it.copy(
+                folders = updatedFolders,
+                documents = updatedDocs,
+                libraryFilter = nextFilter,
+                appSettings = nextSettings,
+                editFolderTarget = if (it.editFolderTarget?.id == folderId) null else it.editFolderTarget,
+                toastMessage = "Deleted folder \"${target.name}\"$note"
+            )
+        }
+        if (clearQuickTarget) {
+            viewModelScope.launch { repository.saveSettings(nextSettings) }
         }
         scheduleLibrarySave()
     }
@@ -751,6 +829,11 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         val doc = snap.documents.firstOrNull { it.id == docId } ?: return
         if (doc.isTrashed) {
             restoreDocument(docId)
+            return
+        }
+        if (doc.isLocked && snap.appSettings.isVaultLockActive() && !snap.isVaultUnlocked) {
+            pendingShortcutDocId = docId
+            _uiState.update { it.copy(showVaultAuthDialog = true) }
             return
         }
         val synced = snap.withActiveSynced(touchTimestamp = false)
@@ -1771,75 +1854,121 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         scheduleLibrarySave()
     }
 
-    private fun updateSelected(recordHistory: Boolean = false, transform: (DocumentPage) -> DocumentPage) {
+    private var pendingEditCheckpoint: Pair<Long, DocumentPage>? = null
+    private var activeTextCheckpointKey: String? = null
+
+    private fun pushUndoSnapshot(selId: Long, before: DocumentPage) {
+        val stack = undoStacks.getOrPut(selId) { ArrayDeque() }
+        if (stack.size >= 40) stack.removeFirst()
+        stack.addLast(before)
+        redoStacks[selId]?.clear()
+    }
+
+    fun commitEditCheckpoint() {
+        val pending = pendingEditCheckpoint ?: return
+        pendingEditCheckpoint = null
+        activeTextCheckpointKey = null
+        val (selId, before) = pending
+        _uiState.update { state ->
+            val current = state.pages.firstOrNull { it.id == selId } ?: return@update state
+            if (current != before) {
+                pushUndoSnapshot(selId, before)
+                state.copy(
+                    canUndoPageEdit = undoStacks[selId]?.isNotEmpty() == true,
+                    canRedoPageEdit = redoStacks[selId]?.isNotEmpty() == true
+                )
+            } else {
+                state
+            }
+        }
+    }
+
+    private fun updateSelected(
+        recordHistory: Boolean = false,
+        checkpointKey: String? = null,
+        transform: (DocumentPage) -> DocumentPage
+    ) {
+        if (recordHistory) {
+            commitEditCheckpoint()
+        } else if (checkpointKey != null && activeTextCheckpointKey != checkpointKey) {
+            commitEditCheckpoint()
+        }
         _uiState.update { state ->
             val selId = state.selectedPageId ?: return@update state
             val before = state.pages.firstOrNull { it.id == selId } ?: return@update state
             val after = transform(before)
             if (after == before) return@update state
             if (recordHistory) {
-                val stack = undoStacks.getOrPut(selId) { ArrayDeque() }
-                if (stack.size >= 20) stack.removeFirst()
-                stack.addLast(before)
-                redoStacks[selId]?.clear()
+                pushUndoSnapshot(selId, before)
+            } else if (checkpointKey != null && pendingEditCheckpoint == null) {
+                pendingEditCheckpoint = selId to before
+                activeTextCheckpointKey = checkpointKey
             }
             val updated = state.pages.map { if (it.id == selId) after else it }
             state.copy(
                 pages = updated,
-                canUndoPageEdit = undoStacks[selId]?.isNotEmpty() == true,
-                canRedoPageEdit = redoStacks[selId]?.isNotEmpty() == true
+                canUndoPageEdit = undoStacks[selId]?.isNotEmpty() == true || pendingEditCheckpoint?.first == selId,
+                canRedoPageEdit = if (pendingEditCheckpoint?.first == selId) false else redoStacks[selId]?.isNotEmpty() == true
             ).withActiveSynced(touchTimestamp = true, clearExportedPdf = true)
         }
         scheduleLibrarySave()
     }
 
     fun undoSelectedPageEdit() {
+        commitEditCheckpoint()
         val selId = _uiState.value.selectedPageId ?: return
         val stack = undoStacks[selId] ?: return
         if (stack.isEmpty()) return
         val prev = stack.removeLast()
         _uiState.update { state ->
             val current = state.pages.firstOrNull { it.id == selId } ?: return@update state
-            redoStacks.getOrPut(selId) { ArrayDeque() }.addLast(current)
+            val redoStack = redoStacks.getOrPut(selId) { ArrayDeque() }
+            if (redoStack.size >= 40) redoStack.removeFirst()
+            redoStack.addLast(current)
             val updated = state.pages.map { if (it.id == selId) prev else it }
             state.copy(
                 pages = updated,
                 canUndoPageEdit = stack.isNotEmpty(),
-                canRedoPageEdit = redoStacks[selId]?.isNotEmpty() == true
+                canRedoPageEdit = redoStack.isNotEmpty(),
+                toastMessage = "Undid last edit"
             ).withActiveSynced(touchTimestamp = true, clearExportedPdf = true)
         }
         scheduleLibrarySave()
     }
 
     fun redoSelectedPageEdit() {
+        commitEditCheckpoint()
         val selId = _uiState.value.selectedPageId ?: return
         val stack = redoStacks[selId] ?: return
         if (stack.isEmpty()) return
         val next = stack.removeLast()
         _uiState.update { state ->
             val current = state.pages.firstOrNull { it.id == selId } ?: return@update state
-            undoStacks.getOrPut(selId) { ArrayDeque() }.addLast(current)
+            val undoStack = undoStacks.getOrPut(selId) { ArrayDeque() }
+            if (undoStack.size >= 40) undoStack.removeFirst()
+            undoStack.addLast(current)
             val updated = state.pages.map { if (it.id == selId) next else it }
             state.copy(
                 pages = updated,
-                canUndoPageEdit = undoStacks[selId]?.isNotEmpty() == true,
-                canRedoPageEdit = stack.isNotEmpty()
+                canUndoPageEdit = undoStack.isNotEmpty(),
+                canRedoPageEdit = stack.isNotEmpty(),
+                toastMessage = "Redid edit"
             ).withActiveSynced(touchTimestamp = true, clearExportedPdf = true)
         }
         scheduleLibrarySave()
     }
 
-    fun updatePageName(name: String) = updateSelected { it.copy(name = name) }
-    fun updatePageBookmarkTitle(title: String) = updateSelected { it.copy(bookmarkTitle = title.take(80)) }
+    fun updatePageName(name: String) = updateSelected(checkpointKey = "name") { it.copy(name = name) }
+    fun updatePageBookmarkTitle(title: String) = updateSelected(checkpointKey = "bookmark") { it.copy(bookmarkTitle = title.take(80)) }
     fun updateFilter(filter: EnhancementFilter) = updateSelected(recordHistory = true) { it.copy(filter = filter) }
-    fun updateContrast(contrast: Int) = updateSelected { it.copy(contrast = contrast.coerceIn(70, 170)) }
-    fun updateBrightness(brightness: Int) = updateSelected { it.copy(bright = brightness.coerceIn(70, 140)) }
-    fun updateSaturation(saturation: Int) = updateSelected { it.copy(saturation = saturation.coerceIn(0, 180)) }
-    fun updateSharpness(sharpness: Int) = updateSelected { it.copy(sharpness = sharpness.coerceIn(0, 100)) }
+    fun updateContrast(contrast: Int) = updateSelected(checkpointKey = "contrast") { it.copy(contrast = contrast.coerceIn(70, 170)) }
+    fun updateBrightness(brightness: Int) = updateSelected(checkpointKey = "bright") { it.copy(bright = brightness.coerceIn(70, 140)) }
+    fun updateSaturation(saturation: Int) = updateSelected(checkpointKey = "saturation") { it.copy(saturation = saturation.coerceIn(0, 180)) }
+    fun updateSharpness(sharpness: Int) = updateSelected(checkpointKey = "sharpness") { it.copy(sharpness = sharpness.coerceIn(0, 100)) }
     fun updateAntiGlare(enabled: Boolean) = updateSelected(recordHistory = true) { it.copy(antiGlare = enabled) }
-    fun updateBwThreshold(threshold: Int) = updateSelected { it.copy(bwThreshold = threshold.coerceIn(60, 220)) }
+    fun updateBwThreshold(threshold: Int) = updateSelected(checkpointKey = "bw") { it.copy(bwThreshold = threshold.coerceIn(60, 220)) }
     fun rotateSelectedPage() = updateSelected(recordHistory = true) { it.copy(rot = (it.rot + 90) % 360) }
-    fun updatePageText(text: String) = updateSelected { it.copy(text = text) }
+    fun updatePageText(text: String) = updateSelected(checkpointKey = "text") { it.copy(text = text) }
 
     fun updateOcrLanguage(language: OcrLanguage) {
         updateAppSettings(_uiState.value.appSettings.copy(ocrLanguage = language))
@@ -2554,6 +2683,53 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun consumeOpenPdfRequest() = _uiState.update { it.copy(openPdfRequest = null) }
+
+    fun exportAndPerformPdfAction(action: String) {
+        val snap = _uiState.value
+        val docId = snap.activeDocumentId ?: return
+        val targetPages = snap.exportablePages
+        if (snap.exportBusy) return
+        if (targetPages.isEmpty()) {
+            showToast("Select at least 1 page to export")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(exportBusy = true, exportStatus = "Preparing PDF…") }
+            runCatching {
+                repository.exportPdf(
+                    pages = targetPages,
+                    settings = snap.pdfSettings,
+                    documentId = docId,
+                    signatures = snap.signaturesMap,
+                    userPassword = null
+                )
+            }.onSuccess { export ->
+                val kb = (export.sizeBytes / 1024.0).coerceAtLeast(1.0)
+                val file = File(export.absolutePath)
+                _uiState.update {
+                    it.copy(
+                        exportBusy = false,
+                        lastExport = export,
+                        exportStatus = "Created ${export.pageCount} sheet(s) · ${"%.0f".format(kb)} KB",
+                        openPdfRequest = if (action == "open") SharePdfRequest(export.absolutePath, export.fileName) else it.openPdfRequest,
+                        sharePdfRequest = if (action == "share") SharePdfRequest(export.absolutePath, export.fileName) else it.sharePdfRequest,
+                        saveFileRequest = if (action == "save" && file.exists()) SaveFileRequest(file, export.fileName, "application/pdf") else it.saveFileRequest
+                    ).withActiveSynced(touchTimestamp = true, clearExportedPdf = false)
+                }
+                scheduleLibrarySave()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        exportBusy = false,
+                        exportStatus = "Export failed: ${err.message ?: "try fewer or smaller images"}",
+                        toastMessage = "PDF export failed"
+                    )
+                }
+            }
+        }
+    }
+
     fun exportImagesAndShare(format: ExportImageFormat) {
         val snap = _uiState.value
         val docId = snap.activeDocumentId ?: return
@@ -2966,7 +3142,7 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectLibraryFilterWithVaultGuard(filter: LibraryFilter) {
         val snap = _uiState.value
-        if (filter == LibraryFilter.Vault && snap.appSettings.isSecurityLockActive() && !snap.isVaultUnlocked) {
+        if (filter == LibraryFilter.Vault && snap.appSettings.isVaultLockActive() && !snap.isVaultUnlocked) {
             pendingVaultFilter = true
             _uiState.update { it.copy(showVaultAuthDialog = true) }
             return
@@ -4040,7 +4216,8 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         preset: PassportPhotoPreset,
         sheetSize: PassportSheetSize,
         bgTint: PassportBgTint,
-        maxCopies: Int
+        maxCopies: Int,
+        openAfter: Boolean = false
     ) {
         val snap = _uiState.value
         val page = snap.selectedPage ?: return
@@ -4061,7 +4238,9 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
                     it.copy(
                         busyMessage = null,
                         lastExport = export,
-                        sharePdfRequest = SharePdfRequest(export.absolutePath, export.fileName),
+                        lastPassportExport = export,
+                        openPdfRequest = if (openAfter) SharePdfRequest(export.absolutePath, export.fileName) else it.openPdfRequest,
+                        sharePdfRequest = if (!openAfter) SharePdfRequest(export.absolutePath, export.fileName) else it.sharePdfRequest,
                         toastMessage = "Passport sheet PDF ready (${export.sizeBytes / 1024L} KB)"
                     )
                 }
@@ -4070,6 +4249,16 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
                     it.copy(busyMessage = null, toastMessage = "Passport sheet failed: ${err.message ?: "error"}")
                 }
             }
+        }
+    }
+
+    fun openLastPassportPdf() {
+        val exp = _uiState.value.lastPassportExport ?: return
+        _uiState.update {
+            it.copy(
+                showPassportDialog = false,
+                openPdfRequest = SharePdfRequest(exp.absolutePath, exp.fileName)
+            )
         }
     }
 
@@ -4618,7 +4807,7 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         if (cleaned == page.text) {
             showToast("OCR text already looks clean")
         } else {
-            updateSelected { it.copy(text = cleaned) }
+            updateSelected(recordHistory = true) { it.copy(text = cleaned) }
             showToast("Cleaned OCR text (IDs, currency & spacing)")
         }
     }

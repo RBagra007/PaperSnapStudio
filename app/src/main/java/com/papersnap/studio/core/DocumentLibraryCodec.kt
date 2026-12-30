@@ -372,12 +372,25 @@ object DocumentLibraryCodec {
         put("formGstin", settings.formGstin)
         put("accentTheme", settings.accentTheme.wireValue)
         put("autoBackupKeepCount", settings.autoBackupKeepCount)
+        put("appLockSecretType", settings.appLockSecretType.wireValue)
+        put("appPinLength", settings.appPinLength)
+        put("vaultSeparateLockEnabled", settings.vaultSeparateLockEnabled)
+        put("vaultSecretHash", settings.vaultSecretHash ?: JSONObject.NULL)
+        put("vaultSecretType", settings.vaultSecretType.wireValue)
+        put("vaultPinLength", settings.vaultPinLength)
+        put("vaultUseBiometric", settings.vaultUseBiometric)
+        put("vaultUseDeviceCredential", settings.vaultUseDeviceCredential)
     }.toString()
 
     fun decodeSettings(jsonText: String): AppSettings = runCatching {
         val o = JSONObject(jsonText)
         val rawHash = if (o.has("appPinHash") && !o.isNull("appPinHash")) {
             o.optString("appPinHash").takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        val rawVaultHash = if (o.has("vaultSecretHash") && !o.isNull("vaultSecretHash")) {
+            o.optString("vaultSecretHash").takeIf { it.isNotBlank() }
         } else {
             null
         }
@@ -407,6 +420,7 @@ object DocumentLibraryCodec {
             null
         }
         val useDeviceCred = o.optBoolean("useDeviceCredential", false)
+        val vaultUseDeviceCred = o.optBoolean("vaultUseDeviceCredential", false)
         AppSettings(
             themeMode = ThemeMode.fromWire(o.optString("themeMode", "system")),
             defaultFilter = EnhancementFilter.fromWire(o.optString("defaultFilter", "original")),
@@ -445,7 +459,15 @@ object DocumentLibraryCodec {
             formAddress = o.optString("formAddress", ""),
             formGstin = o.optString("formGstin", ""),
             accentTheme = AccentTheme.fromWire(o.optString("accentTheme", "emerald")),
-            autoBackupKeepCount = o.optInt("autoBackupKeepCount", 0).coerceIn(0, 100)
+            autoBackupKeepCount = o.optInt("autoBackupKeepCount", 0).coerceIn(0, 100),
+            appLockSecretType = LockSecretType.fromWire(o.optString("appLockSecretType", "pin")),
+            appPinLength = o.optInt("appPinLength", 4).coerceIn(4, 6),
+            vaultSeparateLockEnabled = o.optBoolean("vaultSeparateLockEnabled", false) && (rawVaultHash != null || vaultUseDeviceCred),
+            vaultSecretHash = rawVaultHash,
+            vaultSecretType = LockSecretType.fromWire(o.optString("vaultSecretType", "pin")),
+            vaultPinLength = o.optInt("vaultPinLength", 4).coerceIn(4, 6),
+            vaultUseBiometric = o.optBoolean("vaultUseBiometric", true),
+            vaultUseDeviceCredential = vaultUseDeviceCred
         )
     }.getOrElse { AppSettings() }
 
@@ -579,5 +601,55 @@ object DocumentLibraryCodec {
             darkReadingMode = obj.optBoolean("darkReadingMode", false),
             bookletMode = obj.optBoolean("bookletMode", false)
         )
+    }
+
+    /** Returns true when another folder already uses [rawName] (case-insensitive, trimmed). */
+    fun folderNameExists(
+        folders: List<DocumentFolder>,
+        rawName: String,
+        excludeFolderId: String? = null
+    ): Boolean {
+        val target = rawName.trim()
+        if (target.isEmpty()) return false
+        return folders.any { it.id != excludeFolderId && it.name.trim().equals(target, ignoreCase = true) }
+    }
+
+    /** Updates an existing folder's trimmed name and color, keeping order and ID stable. */
+    fun updateFolder(
+        folders: List<DocumentFolder>,
+        folderId: String,
+        rawName: String,
+        colorHex: Long
+    ): List<DocumentFolder>? {
+        val name = rawName.trim()
+        if (name.isEmpty()) return null
+        if (folders.none { it.id == folderId }) return null
+        if (folderNameExists(folders, name, excludeFolderId = folderId)) return null
+        return folders.map { folder ->
+            if (folder.id == folderId) folder.copy(name = name, colorHex = colorHex) else folder
+        }
+    }
+
+    /**
+     * Deletes [folderId] from [folders] and moves any documents inside it back to
+     * `folderId = null` (All / No folder) so no documents are ever lost.
+     * Returns updated folders, updated documents, and the count of unassigned documents.
+     */
+    fun deleteFolder(
+        folders: List<DocumentFolder>,
+        documents: List<SavedDocument>,
+        folderId: String
+    ): Triple<List<DocumentFolder>, List<SavedDocument>, Int> {
+        val updatedFolders = folders.filterNot { it.id == folderId }
+        var movedCount = 0
+        val updatedDocs = documents.map { doc ->
+            if (doc.folderId == folderId) {
+                movedCount++
+                doc.copy(folderId = null)
+            } else {
+                doc
+            }
+        }
+        return Triple(updatedFolders, updatedDocs, movedCount)
     }
 }

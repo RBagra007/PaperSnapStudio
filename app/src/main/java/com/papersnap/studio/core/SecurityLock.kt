@@ -4,15 +4,32 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import kotlin.math.ceil
 
+enum class LockSecretType(val wireValue: String, val label: String) {
+    PIN("pin", "PIN"),
+    PASSWORD("password", "Password");
+
+    companion object {
+        fun fromWire(value: String?): LockSecretType =
+            entries.firstOrNull { it.wireValue.equals(value, ignoreCase = true) } ?: PIN
+    }
+}
+
 /**
- * Pure-Kotlin salted SHA-256 PIN hashing and Trash auto-empty retention helpers.
- * Never persists raw PIN digits to disk.
+ * Pure-Kotlin salted SHA-256 PIN / Password hashing and Trash auto-empty retention helpers.
+ * Never persists raw PIN digits or passwords to disk.
  */
 object SecurityLock {
 
     private const val DAY_MS = 86_400_000L
 
-    fun isValidPin(pin: String): Boolean = pin.length == 4 && pin.all { it.isDigit() }
+    fun isValidPin(pin: String): Boolean = pin.length in 4..6 && pin.all { it.isDigit() }
+
+    fun isValidPassword(password: String): Boolean = password.length in 4..64
+
+    fun isValidSecret(secret: String, type: LockSecretType): Boolean = when (type) {
+        LockSecretType.PIN -> isValidPin(secret)
+        LockSecretType.PASSWORD -> isValidPassword(secret)
+    }
 
     fun hashPin(pin: String, saltHex: String? = null): String {
         val saltBytes = if (saltHex != null) {
@@ -24,6 +41,8 @@ object SecurityLock {
         return "${bytesToHex(saltBytes)}:${bytesToHex(digest)}"
     }
 
+    fun hashSecret(secret: String, saltHex: String? = null): String = hashPin(secret, saltHex)
+
     fun verifyPin(pin: String, storedHash: String?): Boolean {
         if (storedHash.isNullOrBlank()) return false
         val parts = storedHash.split(":")
@@ -33,6 +52,8 @@ object SecurityLock {
         val actual = sha256(salt, pin.toByteArray(Charsets.UTF_8))
         return constantTimeEquals(expected, actual)
     }
+
+    fun verifySecret(secret: String, storedHash: String?): Boolean = verifyPin(secret, storedHash)
 
     /** Returns trashed documents eligible for permanent purge under [retentionDays]. */
     fun findExpiredTrashedDocs(

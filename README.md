@@ -57,13 +57,21 @@ Native offline-first Android document scanner and PDF studio built with **Kotlin
 - **Batch, Finance & Productivity**: **Batch Watermark** across multi-selected docs, **Expiry Renewal Checklist** with offline `.ics` calendar export (`VALARM` `-7d` & `9 AM`), **Home-Screen Monthly Expense & GST Widget**, **5 Dynamic Accent Themes** (`Emerald`, `Royal Blue`, `Amber`, `Slate`, `Rose`) for Light & Dark modes, and **Auto-Backup Retention** (`Keep last 3/5/10/20` auto-prune).
 - **Build Upgrade**: CI upgraded to Gradle `8.10.2` (compatible with AGP `8.5.2`).
 
+## What's New in `v1.4.0`
+
+- **Folder Management (`Manage` & Long-Press):** Rename, recolor, or safely delete any folder (`Bills`, `IDs`, `Notes`, `Receipts`, or custom folders); documents inside a deleted folder stay safely under `All (No folder)` with duplicate-name protection.
+- **Sign & Mark Upgrades:** Live text rendering inside all stamp/text boxes, always-visible quick bar with **`✗` (Cross)**, **`✓` (Tick)**, **`Date`**, and **`+ Text Box`** (multi-line custom text with `Place on page` / `Use for drag`).
+- **Edit Studio Undo/Redo & Long-Press Hints:** Step-by-step Undo/Redo (up to **40 steps**) covering filters, sliders (1 step per drag), text edits, rotation, OCR clean, crop, and markup — plus **long-press detail hints** on every Edit & Markup tool/filter.
+- **Open PDF Everywhere:** **`Open PDF`** added inside **Passport Photo Sheet**, alongside `Export / Save / Open / Print` on Export screen, plus a dedicated **PDF Quick Actions** card (`Open PDF`, `Save PDF`, `Share PDF`).
+- **Separate Vault Lock & App Lock Modes:** Independent **Secret ID Vault** PIN (4–6 digits) / custom Password / Fingerprint / Phone Lock separate from **Whole App Lock** (PIN, Password, Fingerprint/Face, Phone Lock).
+
 ## Build & Test
 
 ```bash
 gradle testFullDebugUnitTest testLiteDebugUnitTest assembleLiteRelease assembleFullRelease --no-daemon --max-workers=2
 ```
 
-Unit tests: **89 tests** per flavor across 10 JVM test suites (`app/src/test/java/com/papersnap/studio/core/`).
+Unit tests: **97 tests** per flavor across 12 JVM test suites (`app/src/test/java/com/papersnap/studio/core/`).
 
 Optional release signing environment variables: `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` (falls back to debug keystore when unset).
 
@@ -75,4 +83,4 @@ R8 minified ABI-split APKs:
 
 Made by **Raman Mehta** · `mehta.raman1991@gmail.com`
 
-Package name: `com.papersnap.studio` (`minSdk = 24`, `targetSdk = 35`, `versionName = 1.3.0`, `versionCode = 5`)
+Package name: `com.papersnap.studio` (`minSdk = 24`, `targetSdk = 35`, `versionName = 1.4.0`, `versionCode = 6`)

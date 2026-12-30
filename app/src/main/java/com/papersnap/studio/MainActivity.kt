@@ -118,13 +118,16 @@ import com.papersnap.studio.ui.components.CameraScanMode
 import com.papersnap.studio.ui.components.CropStraightenDialog
 import com.papersnap.studio.ui.components.DocumentDiffDialog
 import com.papersnap.studio.ui.components.DocumentViewerDialog
+import com.papersnap.studio.ui.components.EditFolderDialog
 import com.papersnap.studio.ui.components.ExpenseDashboardDialog
 import com.papersnap.studio.ui.components.ExpiryChecklistDialog
 import com.papersnap.studio.ui.components.ExportActionSheetOverlay
 import com.papersnap.studio.ui.components.ExportSheetMode
+import com.papersnap.studio.ui.components.FolderColorPalette
 import com.papersnap.studio.ui.components.IdCardPreviewDialog
 import com.papersnap.studio.ui.components.InAppCameraDialog
 import com.papersnap.studio.ui.components.LocalSavedSignatures
+import com.papersnap.studio.ui.components.ManageFoldersDialog
 import com.papersnap.studio.ui.components.MarginTrimDialog
 import com.papersnap.studio.ui.components.PageMarkupDialog
 import com.papersnap.studio.ui.components.PaperSnapTopBar
@@ -892,6 +895,22 @@ private fun PaperSnapApp(
         viewModel.consumeSharePdfRequest()
     }
 
+    val localContext = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(state.openPdfRequest) {
+        val req = state.openPdfRequest ?: return@LaunchedEffect
+        val file = File(req.absolutePath)
+        if (file.exists()) {
+            val uri = viewModel.repository.fileProviderUri(file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/pdf")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { localContext.startActivity(intent) }
+                .onFailure { viewModel.showToast("No PDF viewer app installed") }
+        }
+        viewModel.consumeOpenPdfRequest()
+    }
+
     LaunchedEffect(state.shareImagesRequest) {
         val req = state.shareImagesRequest ?: return@LaunchedEffect
         onShareImages(req.files, req.mimeType)
@@ -1155,7 +1174,9 @@ private fun PaperSnapApp(
                                     onOpenDiffDialog = viewModel::openDiffDialog,
                                     onOpenCollageDialog = viewModel::openCollageDialog,
                                     onOpenExpiryChecklist = viewModel::openExpiryChecklistDialog,
-                                    onBulkWatermark = viewModel::openBatchWatermarkDialog
+                                    onBulkWatermark = viewModel::openBatchWatermarkDialog,
+                                    onManageFolders = viewModel::openManageFoldersDialog,
+                                    onEditFolder = viewModel::openEditFolderDialog
                                 )
                                 Spacer(modifier = Modifier.height(24.dp))
                             }
@@ -1218,6 +1239,7 @@ private fun PaperSnapApp(
                                         onSharpnessChange = viewModel::updateSharpness,
                                         onAntiGlareChange = viewModel::updateAntiGlare,
                                         onBwThresholdChange = viewModel::updateBwThreshold,
+                                        onSliderCommit = viewModel::commitEditCheckpoint,
                                         onApplyFilterToAll = viewModel::applyEnhancementToAllPages,
                                         onUndoEdit = viewModel::undoSelectedPageEdit,
                                         onRedoEdit = viewModel::redoSelectedPageEdit,
@@ -1289,6 +1311,9 @@ private fun PaperSnapApp(
                                         onSharePdf = { state.lastExport?.let { onSharePdfPath(it.absolutePath, it.fileName) } },
                                         onOpenPdf = onOpenPdf,
                                         onSavePdfCopy = onSavePdfCopy,
+                                        onOpenOrBuildPdf = { viewModel.exportAndPerformPdfAction("open") },
+                                        onSaveOrBuildPdf = { viewModel.exportAndPerformPdfAction("save") },
+                                        onShareOrBuildPdf = { viewModel.exportAndPerformPdfAction("share") },
                                         onSaveProject = onSaveProject,
                                         onImportProject = onImportProject,
                                         onRequestEncryptedBackup = { showBackupPasswordPrompt = true },
@@ -1322,6 +1347,7 @@ private fun PaperSnapApp(
                             onSharpnessChange = viewModel::updateSharpness,
                             onAntiGlareChange = viewModel::updateAntiGlare,
                             onBwThresholdChange = viewModel::updateBwThreshold,
+                            onSliderCommit = viewModel::commitEditCheckpoint,
                             onApplyFilterToAll = viewModel::applyEnhancementToAllPages,
                             onUndoEdit = viewModel::undoSelectedPageEdit,
                             onRedoEdit = viewModel::redoSelectedPageEdit,
@@ -1417,7 +1443,9 @@ private fun PaperSnapApp(
                                 onOpenDiffDialog = viewModel::openDiffDialog,
                                 onOpenCollageDialog = viewModel::openCollageDialog,
                                 onOpenExpiryChecklist = viewModel::openExpiryChecklistDialog,
-                                onBulkWatermark = viewModel::openBatchWatermarkDialog
+                                onBulkWatermark = viewModel::openBatchWatermarkDialog,
+                                onManageFolders = viewModel::openManageFoldersDialog,
+                                onEditFolder = viewModel::openEditFolderDialog
                             )
 
                             StudioTab.PAGES -> PagesScreen(
@@ -1499,6 +1527,9 @@ private fun PaperSnapApp(
                                 onSharePdf = { state.lastExport?.let { onSharePdfPath(it.absolutePath, it.fileName) } },
                                 onOpenPdf = onOpenPdf,
                                 onSavePdfCopy = onSavePdfCopy,
+                                onOpenOrBuildPdf = { viewModel.exportAndPerformPdfAction("open") },
+                                onSaveOrBuildPdf = { viewModel.exportAndPerformPdfAction("save") },
+                                onShareOrBuildPdf = { viewModel.exportAndPerformPdfAction("share") },
                                 onSaveProject = onSaveProject,
                                 onImportProject = onImportProject,
                                 onRequestEncryptedBackup = { showBackupPasswordPrompt = true },
@@ -1515,17 +1546,31 @@ private fun PaperSnapApp(
             // Create Folder Dialog
             if (state.showCreateFolderDialog) {
                 var name by remember { mutableStateOf("") }
-                val paletteOptions = listOf(0xFF146B57, 0xFF1D4ED8, 0xFFB45309, 0xFF9D174D, 0xFF6D28D9, 0xFF0F766E)
-                var selectedColor by remember { mutableLongStateOf(paletteOptions.first()) }
+                var selectedColor by remember { mutableLongStateOf(FolderColorPalette.first()) }
+                val trimmed = name.trim()
+                val isDuplicate = DocumentLibraryCodec.folderNameExists(state.folders, trimmed)
+                val canCreate = trimmed.isNotEmpty() && !isDuplicate
                 AlertDialog(
                     onDismissRequest = viewModel::dismissCreateFolderDialog,
                     containerColor = PaperSnapColors.CardWhite,
                     title = { Text("New folder", fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary) },
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("Folder name") }, shape = RoundedCornerShape(10.dp), colors = textFieldColors(), modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(
+                                value = name,
+                                onValueChange = { name = it.take(30) },
+                                singleLine = true,
+                                label = { Text("Folder name") },
+                                isError = isDuplicate,
+                                supportingText = if (isDuplicate) {
+                                    { Text("A folder with this name already exists") }
+                                } else null,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = textFieldColors(),
+                                modifier = Modifier.fillMaxWidth()
+                            )
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                paletteOptions.forEach { hex ->
+                                FolderColorPalette.forEach { hex ->
                                     Box(modifier = Modifier.size(30.dp).clip(CircleShape).background(Color(hex)).clickable { selectedColor = hex }, contentAlignment = Alignment.Center) {
                                         if (selectedColor == hex) Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                                     }
@@ -1533,8 +1578,38 @@ private fun PaperSnapApp(
                             }
                         }
                     },
-                    confirmButton = { TextButton(onClick = { viewModel.createFolder(name, selectedColor) }) { Text("Create", color = PaperSnapColors.BrandGreen, fontWeight = FontWeight.Bold) } },
+                    confirmButton = {
+                        TextButton(enabled = canCreate, onClick = { viewModel.createFolder(trimmed, selectedColor) }) {
+                            Text("Create", color = if (canCreate) PaperSnapColors.BrandGreen else PaperSnapColors.InkMuted, fontWeight = FontWeight.Bold)
+                        }
+                    },
                     dismissButton = { TextButton(onClick = viewModel::dismissCreateFolderDialog) { Text("Cancel", color = PaperSnapColors.InkPrimary) } }
+                )
+            }
+
+            // Manage Folders Dialog (rename, recolor, delete, create)
+            if (state.showManageFoldersDialog) {
+                ManageFoldersDialog(
+                    folders = state.folders,
+                    documents = state.documents,
+                    onCreateFolder = viewModel::openCreateFolderDialog,
+                    onEditFolder = viewModel::openEditFolderDialog,
+                    onDeleteFolder = { viewModel.deleteFolder(it.id) },
+                    onDismiss = viewModel::dismissManageFoldersDialog
+                )
+            }
+
+            // Edit Folder Dialog (from Manage Folders or long-press on any folder chip)
+            state.editFolderTarget?.let { target ->
+                val liveFolder = state.folders.firstOrNull { it.id == target.id } ?: target
+                val docCount = state.documents.count { !it.isTrashed && it.folderId == liveFolder.id }
+                EditFolderDialog(
+                    folder = liveFolder,
+                    allFolders = state.folders,
+                    docCount = docCount,
+                    onSave = { newName, colorHex -> viewModel.updateFolder(liveFolder.id, newName, colorHex) },
+                    onDelete = { viewModel.deleteFolder(liveFolder.id) },
+                    onDismiss = viewModel::dismissEditFolderDialog
                 )
             }
 
@@ -2040,8 +2115,15 @@ private fun PaperSnapApp(
             PassportPhotoDialog(
                 pageName = state.selectedPage?.name ?: "Photo",
                 isBusy = state.busyMessage != null,
+                lastPassportExport = state.lastPassportExport,
                 onDismiss = viewModel::dismissPassportDialog,
-                onCreateSheet = viewModel::createPassportSheet
+                onCreateSheet = { preset, sheet, tint, copies ->
+                    viewModel.createPassportSheet(preset, sheet, tint, copies, openAfter = false)
+                },
+                onCreateAndOpenPdf = { preset, sheet, tint, copies ->
+                    viewModel.createPassportSheet(preset, sheet, tint, copies, openAfter = true)
+                },
+                onOpenLastPdf = viewModel::openLastPassportPdf
             )
         }
 
@@ -2352,17 +2434,33 @@ private fun PaperSnapApp(
         if (state.loaded && !state.isAppUnlocked) {
             AppLockOverlay(
                 pinHash = state.appSettings.appPinHash,
+                secretType = state.appSettings.appLockSecretType,
+                pinLength = state.appSettings.appPinLength,
                 useBiometric = state.appSettings.useBiometricLock,
                 useDeviceCredential = state.appSettings.useDeviceCredential,
                 onUnlocked = viewModel::unlockApp
             )
         } else if (state.showVaultAuthDialog) {
+            val useSeparateVault = state.appSettings.vaultSeparateLockEnabled &&
+                (!state.appSettings.vaultSecretHash.isNullOrBlank() || state.appSettings.vaultUseDeviceCredential)
+            val vPinHash = if (useSeparateVault) state.appSettings.vaultSecretHash else state.appSettings.appPinHash
+            val vType = if (useSeparateVault) state.appSettings.vaultSecretType else state.appSettings.appLockSecretType
+            val vLen = if (useSeparateVault) state.appSettings.vaultPinLength else state.appSettings.appPinLength
+            val vBio = if (useSeparateVault) state.appSettings.vaultUseBiometric else state.appSettings.useBiometricLock
+            val vDevice = if (useSeparateVault) state.appSettings.vaultUseDeviceCredential else state.appSettings.useDeviceCredential
+            val vSubtitle = if (useSeparateVault) {
+                "Enter your separate Vault ${vType.label}${if (vBio) ", fingerprint," else ""} or phone lock"
+            } else {
+                "Verify Phone Lock, ${vType.label}, or fingerprint to view locked IDs"
+            }
             AppLockOverlay(
                 title = "Secret ID Vault",
-                subtitle = "Verify Phone Lock, PIN, or fingerprint to view locked IDs",
-                pinHash = state.appSettings.appPinHash,
-                useBiometric = state.appSettings.useBiometricLock,
-                useDeviceCredential = state.appSettings.useDeviceCredential,
+                subtitle = vSubtitle,
+                pinHash = vPinHash,
+                secretType = vType,
+                pinLength = vLen,
+                useBiometric = vBio,
+                useDeviceCredential = vDevice,
                 showCancel = true,
                 onUnlocked = viewModel::onVaultUnlocked,
                 onCancel = viewModel::dismissVaultAuthDialog

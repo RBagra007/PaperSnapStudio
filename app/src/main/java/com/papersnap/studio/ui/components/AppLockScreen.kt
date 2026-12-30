@@ -31,9 +31,14 @@ import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhonelinkLock
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,24 +54,29 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.papersnap.studio.core.LocalAppStrings
+import com.papersnap.studio.core.LockSecretType
 import com.papersnap.studio.core.SecurityLock
 import com.papersnap.studio.ui.theme.PaperSnapColors
 
 /**
  * Full-screen or modal unlock gate supporting:
  * 1) Phone's own screen lock (PIN / Pattern / Password / Biometric via Android system credential)
- * 2) Optional custom PaperSnap 4-digit PIN + BiometricPrompt.
+ * 2) Custom PaperSnap PIN (4-6 digits) or alphanumeric Password + BiometricPrompt.
  */
 @Composable
 fun AppLockOverlay(
     title: String? = null,
     subtitle: String? = null,
     pinHash: String?,
+    secretType: LockSecretType = LockSecretType.PIN,
+    pinLength: Int = 4,
     useBiometric: Boolean,
     useDeviceCredential: Boolean = false,
     showCancel: Boolean = false,
@@ -76,9 +86,11 @@ fun AppLockOverlay(
     val strings = LocalAppStrings.current
     val context = LocalContext.current
     var entered by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    val hasCustomPin = !pinHash.isNullOrBlank()
+    val hasCustomSecret = !pinHash.isNullOrBlank()
+    val targetPinLen = pinLength.coerceIn(4, 6)
     val deviceLockAvailable = remember(context) { isDeviceScreenLockSet(context) }
     val biometricAvailable = remember(context, useBiometric) {
         useBiometric && isPlatformBiometricAvailable(context)
@@ -174,8 +186,9 @@ fun AppLockOverlay(
             Text(
                 text = when {
                     subtitle != null -> subtitle
-                    canUseDeviceLock && !hasCustomPin -> "Unlock with your phone screen lock"
-                    useDeviceCredential && !deviceLockAvailable && !hasCustomPin -> "No phone lock found in Android Settings"
+                    canUseDeviceLock && !hasCustomSecret -> "Unlock with your phone screen lock"
+                    useDeviceCredential && !deviceLockAvailable && !hasCustomSecret -> "No phone lock found in Android Settings"
+                    hasCustomSecret && secretType == LockSecretType.PASSWORD -> "Enter password to unlock"
                     else -> strings.enterPin
                 },
                 color = Color(0xFFA8C8BC),
@@ -193,10 +206,53 @@ fun AppLockOverlay(
                 textAlign = TextAlign.Center
             )
 
-            if (hasCustomPin) {
+            if (hasCustomSecret && secretType == LockSecretType.PASSWORD) {
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = entered,
+                    onValueChange = { entered = it.take(64); errorMsg = null },
+                    singleLine = true,
+                    label = { Text("Password", color = Color(0xFFA8C8BC)) },
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showPassword) "Hide password" else "Show password",
+                                tint = Color(0xFFA8C8BC)
+                            )
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color(0xFF27D99A),
+                        unfocusedBorderColor = Color(0xFF285950),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        cursorColor = Color(0xFF27D99A)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                Button(
+                    onClick = {
+                        if (SecurityLock.verifySecret(entered, pinHash)) {
+                            onUnlocked()
+                        } else {
+                            errorMsg = "Wrong password — try again"
+                            entered = ""
+                        }
+                    },
+                    enabled = entered.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F9A7B)),
+                    shape = RoundedCornerShape(11.dp),
+                    modifier = Modifier.fillMaxWidth().height(46.dp)
+                ) {
+                    Text("Unlock", fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            } else if (hasCustomSecret) {
                 Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    repeat(4) { idx ->
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    repeat(targetPinLen) { idx ->
                         val filled = idx < entered.length
                         Box(
                             modifier = Modifier
@@ -266,12 +322,12 @@ fun AppLockOverlay(
                                                 .size(66.dp)
                                                 .clip(CircleShape)
                                                 .clickable {
-                                                    if (entered.length < 4) {
+                                                    if (entered.length < targetPinLen) {
                                                         val next = entered + key
                                                         entered = next
                                                         errorMsg = null
-                                                        if (next.length == 4) {
-                                                            if (SecurityLock.verifyPin(next, pinHash)) {
+                                                        if (next.length == targetPinLen) {
+                                                            if (SecurityLock.verifySecret(next, pinHash)) {
                                                                 onUnlocked()
                                                             } else {
                                                                 errorMsg = strings.wrongPin
@@ -316,8 +372,7 @@ fun AppLockOverlay(
                         color = Color.White
                     )
                 }
-            } else if (!hasCustomPin) {
-                // Edge case: phone lock was later disabled in Android Settings while no custom PIN exists
+            } else if (!hasCustomSecret) {
                 Spacer(modifier = Modifier.height(16.dp))
                 Button(
                     onClick = onUnlocked,

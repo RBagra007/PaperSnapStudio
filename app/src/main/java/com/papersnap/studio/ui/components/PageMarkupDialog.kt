@@ -7,8 +7,10 @@ import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -79,8 +81,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -111,6 +117,7 @@ import kotlin.math.roundToInt
  * Black/Blurred Redaction (hide Aadhaar/PAN/bank numbers), Reusable E-Signatures
  * (drawn or uploaded with background removal), and Text/Logo/Rubber Stamps.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PageMarkupDialog(
     pageBitmap: Bitmap,
@@ -133,6 +140,8 @@ fun PageMarkupDialog(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    val haptics = LocalHapticFeedback.current
+    var activeHint by remember { mutableStateOf<OptionHint?>(null) }
     var activeTool by remember { mutableStateOf(AnnotationType.PEN) }
     var activeColor by remember { mutableLongStateOf(0xFF0F2C59L) }
     var eraserColor by remember { mutableLongStateOf(0xFFFFFFFFL) }
@@ -535,8 +544,36 @@ fun PageMarkupDialog(
                             AnnotationType.TEXT_STAMP -> {
                                 val l = ann.left * w; val t = ann.top * h
                                 val bw = (ann.right - ann.left) * w; val bh = (ann.bottom - ann.top) * h
-                                drawRect(Color.White.copy(alpha = 0.72f), Offset(l, t), Size(bw, bh))
+                                drawRect(Color.White.copy(alpha = 0.82f), Offset(l, t), Size(bw, bh))
                                 drawRect(Color(ann.colorArgb), Offset(l, t), Size(bw, bh), style = Stroke(width = 3f))
+                                val label = ann.text.trim()
+                                if (label.isNotEmpty() && bw > 6f && bh > 6f) {
+                                    val lines = label.lines().map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf(label) }
+                                    drawIntoCanvas { c ->
+                                        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                            color = ann.colorArgb.toInt()
+                                            typeface = android.graphics.Typeface.create(android.graphics.Typeface.SANS_SERIF, android.graphics.Typeface.BOLD)
+                                            textAlign = android.graphics.Paint.Align.CENTER
+                                        }
+                                        val maxLineH = (bh * 0.78f / lines.size).coerceAtLeast(8f)
+                                        var ts = min(maxLineH * 0.78f, minDim * 0.068f).coerceAtLeast(9f)
+                                        paint.textSize = ts
+                                        val widest = lines.maxOfOrNull { paint.measureText(it) } ?: 1f
+                                        if (widest > bw * 0.88f && widest > 1f) {
+                                            ts *= (bw * 0.88f / widest)
+                                            paint.textSize = ts
+                                        }
+                                        val fm = paint.fontMetrics
+                                        val step = fm.descent - fm.ascent
+                                        val totalH = step * lines.size
+                                        val cx = l + bw * 0.5f
+                                        var y = (t + bh * 0.5f) - totalH * 0.5f - fm.ascent
+                                        for (line in lines) {
+                                            c.nativeCanvas.drawText(line, cx, y, paint)
+                                            y += step
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -585,19 +622,33 @@ fun PageMarkupDialog(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    ToolChip("Pen", Icons.Rounded.Edit, activeTool == AnnotationType.PEN) { activeTool = AnnotationType.PEN }
-                    ToolChip("Highlight", Icons.Rounded.BorderColor, activeTool == AnnotationType.HIGHLIGHT) {
+                    ToolChip("Pen", Icons.Rounded.Edit, activeTool == AnnotationType.PEN,
+                        onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); activeHint = OptionHint("Pen", "Freehand drawing over the page using the selected ink color.") }
+                    ) { activeTool = AnnotationType.PEN }
+                    ToolChip("Highlight", Icons.Rounded.BorderColor, activeTool == AnnotationType.HIGHLIGHT,
+                        onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); activeHint = OptionHint("Highlighter", "Translucent marker stroke to emphasize lines without hiding text.") }
+                    ) {
                         activeTool = AnnotationType.HIGHLIGHT
                         if (activeColor == 0xFF0F2C59L || activeColor == 0xFF102B27L) activeColor = 0xFFEAB308L
                     }
-                    ToolChip("Eraser", Icons.Rounded.AutoFixOff, activeTool == AnnotationType.ERASER) { activeTool = AnnotationType.ERASER }
-                    ToolChip("Blackout", Icons.Rounded.VisibilityOff, activeTool == AnnotationType.REDACT_BLACK) { activeTool = AnnotationType.REDACT_BLACK }
-                    ToolChip("Blur", Icons.Rounded.BlurOn, activeTool == AnnotationType.REDACT_BLUR) { activeTool = AnnotationType.REDACT_BLUR }
-                    ToolChip("Sign", Icons.Rounded.Draw, activeTool == AnnotationType.SIGNATURE) {
+                    ToolChip("Eraser", Icons.Rounded.AutoFixOff, activeTool == AnnotationType.ERASER,
+                        onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); activeHint = OptionHint("Magic Eraser", "Paint paper-matched White, Cream, or Gray ink to cover marks or border spots.") }
+                    ) { activeTool = AnnotationType.ERASER }
+                    ToolChip("Blackout", Icons.Rounded.VisibilityOff, activeTool == AnnotationType.REDACT_BLACK,
+                        onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); activeHint = OptionHint("Blackout Redaction", "Drag a solid black box to permanently hide Aadhaar, PAN, or account numbers.") }
+                    ) { activeTool = AnnotationType.REDACT_BLACK }
+                    ToolChip("Blur", Icons.Rounded.BlurOn, activeTool == AnnotationType.REDACT_BLUR,
+                        onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); activeHint = OptionHint("Blur Redaction", "Drag a box to pixelate/blur private details cleanly on export.") }
+                    ) { activeTool = AnnotationType.REDACT_BLUR }
+                    ToolChip("Sign", Icons.Rounded.Draw, activeTool == AnnotationType.SIGNATURE,
+                        onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); activeHint = OptionHint("Digital Signature", "Drag a box on the page to place your drawn or background-removed uploaded signature.") }
+                    ) {
                         activeTool = AnnotationType.SIGNATURE
                         if (signatureItems.isEmpty()) showSignaturePad = true
                     }
-                    ToolChip("Stamp", Icons.Rounded.TextFields, activeTool == AnnotationType.TEXT_STAMP) {
+                    ToolChip("Text/Stamp", Icons.Rounded.TextFields, activeTool == AnnotationType.TEXT_STAMP,
+                        onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); activeHint = OptionHint("Text Box / Stamp", "Drag a box to place custom multi-line text, date, cross (✗), tick (✓), or company logo stamp.") }
+                    ) {
                         activeTool = AnnotationType.TEXT_STAMP
                         if (stampImageItems.isEmpty() && activeStampImageId == null) {
                             showStampDialog = true
@@ -664,7 +715,7 @@ fun PageMarkupDialog(
                             border = BorderStroke(1.dp, if (activeStampImageId == null) Color(0xFF27D99A) else Color(0xFF285950))
                         ) {
                             Text(
-                                text = "Text: $stampTextDraft",
+                                text = "Text: ${stampTextDraft.lines().firstOrNull().orEmpty().take(18)}",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
@@ -750,7 +801,7 @@ fun PageMarkupDialog(
                     }
                 }
 
-                // Quick Form Filler row (1-tap tick, cross, date, and saved profile fields)
+                // Always-visible Quick Form Filler row (tick, cross, date, custom Text Box, and profile fields)
                 val todayStamp = remember { SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date()) }
                 val quickStamps = remember(appSettings, todayStamp) {
                     buildList {
@@ -764,47 +815,78 @@ fun PageMarkupDialog(
                         appSettings?.formGstin?.trim()?.takeIf { it.isNotEmpty() }?.let { add("GSTIN" to it) }
                     }
                 }
-                if (activeTool == AnnotationType.TEXT_STAMP || activeTool == AnnotationType.PEN) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Quick:", fontSize = 10.5.sp, color = Color(0xFF8BEBC6), fontWeight = FontWeight.SemiBold)
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .combinedClickable(
+                                onClick = {
+                                    activeStampImageId = null
+                                    activeTool = AnnotationType.TEXT_STAMP
+                                    showStampDialog = true
+                                },
+                                onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    activeHint = OptionHint("Custom Text Box", "Type any single or multi-line text and drop it directly onto the page or drag to resize.")
+                                }
+                            ),
+                        color = Color(0xFF1F9A7B),
+                        shape = RoundedCornerShape(7.dp),
+                        border = BorderStroke(1.dp, Color(0xFF27D99A))
                     ) {
-                        Text("Fill:", fontSize = 10.5.sp, color = Color(0xFF8BEBC6), fontWeight = FontWeight.SemiBold)
-                        quickStamps.forEach { (chipLabel, value) ->
-                            Surface(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .clickable {
+                        Text(
+                            "+ Text Box",
+                            fontSize = 10.5.sp,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    quickStamps.forEach { (chipLabel, value) ->
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .combinedClickable(
+                                    onClick = {
                                         val isSymbol = value.length == 1
                                         val bw = if (isSymbol) 0.08f else 0.34f
-                                        val bh = if (isSymbol) 0.06f else 0.06f
+                                        val bh = if (isSymbol) 0.06f else 0.065f
+                                        val top = (0.20f + (annotations.size % 6) * 0.09f).coerceAtMost(0.86f)
                                         annotations.add(
                                             PageAnnotation(
                                                 id = UUID.randomUUID().toString(),
                                                 type = AnnotationType.TEXT_STAMP,
                                                 colorArgb = activeColor,
                                                 left = 0.33f,
-                                                top = (0.20f + (annotations.size % 6) * 0.09f).coerceAtMost(0.86f),
+                                                top = top,
                                                 right = (0.33f + bw).coerceAtMost(0.96f),
-                                                bottom = (0.20f + (annotations.size % 6) * 0.09f + bh).coerceAtMost(0.96f),
+                                                bottom = (top + bh).coerceAtMost(0.96f),
                                                 text = value
                                             )
                                         )
                                         redoStack.clear()
                                     },
-                                color = Color(0xFF173D36),
-                                shape = RoundedCornerShape(7.dp),
-                                border = BorderStroke(1.dp, Color(0xFF285950))
-                            ) {
-                                Text(
-                                    chipLabel,
-                                    fontSize = 10.5.sp,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
+                                    onLongClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        activeHint = OptionHint("Quick stamp: $chipLabel", "Immediately places \"$value\" onto the page inside a crisp text box. Use Undo to remove or reposition.")
+                                    }
+                                ),
+                            color = Color(0xFF173D36),
+                            shape = RoundedCornerShape(7.dp),
+                            border = BorderStroke(1.dp, Color(0xFF285950))
+                        ) {
+                            Text(
+                                chipLabel,
+                                fontSize = 10.5.sp,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
                         }
                     }
                 }
@@ -937,18 +1019,19 @@ fun PageMarkupDialog(
 
     if (showStampDialog) {
         val today = remember { SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date()) }
-        val presets = listOf("FOR KYC ONLY", "CONFIDENTIAL", "APPROVED", "PAID", "COPY ONLY", today)
+        val presets = listOf("✗", "✓", today, "FOR KYC ONLY", "CONFIDENTIAL", "APPROVED", "PAID", "COPY ONLY")
         AlertDialog(
             onDismissRequest = { showStampDialog = false },
             containerColor = PaperSnapColors.CardWhite,
-            title = { Text("Stamp / Note text", fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary) },
+            title = { Text("Custom Text Box / Stamp", fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = stampTextDraft,
-                        onValueChange = { stampTextDraft = it },
-                        singleLine = true,
-                        label = { Text("Text") },
+                        onValueChange = { stampTextDraft = it.take(160) },
+                        singleLine = false,
+                        maxLines = 4,
+                        label = { Text("Enter text (supports multiple lines)") },
                         colors = textFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -966,26 +1049,71 @@ fun PageMarkupDialog(
                     }
                 }
             },
+            dismissButton = {
+                TextButton(
+                    enabled = stampTextDraft.isNotBlank(),
+                    onClick = { showStampDialog = false }
+                ) {
+                    Text("Use for drag", color = PaperSnapColors.InkPrimary, fontWeight = FontWeight.SemiBold)
+                }
+            },
             confirmButton = {
-                TextButton(onClick = { showStampDialog = false }) {
-                    Text("Use stamp", color = PaperSnapColors.BrandGreen, fontWeight = FontWeight.Bold)
+                Button(
+                    enabled = stampTextDraft.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = PaperSnapColors.BrandGreen),
+                    onClick = {
+                        val txt = stampTextDraft.trim()
+                        val lineCount = txt.lines().size.coerceIn(1, 4)
+                        val isSymbol = txt.length == 1
+                        val bw = if (isSymbol) 0.09f else 0.48f
+                        val bh = if (isSymbol) 0.065f else (0.06f + (lineCount - 1) * 0.042f).coerceAtMost(0.24f)
+                        val top = (0.24f + (annotations.size % 5) * 0.10f).coerceAtMost(1f - bh - 0.04f)
+                        val left = ((1f - bw) * 0.5f).coerceAtLeast(0.04f)
+                        annotations.add(
+                            PageAnnotation(
+                                id = UUID.randomUUID().toString(),
+                                type = AnnotationType.TEXT_STAMP,
+                                colorArgb = activeColor,
+                                left = left,
+                                top = top,
+                                right = (left + bw).coerceAtMost(0.96f),
+                                bottom = (top + bh).coerceAtMost(0.96f),
+                                text = txt
+                            )
+                        )
+                        redoStack.clear()
+                        showStampDialog = false
+                    }
+                ) {
+                    Text("Place on page", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             }
         )
     }
+
+    activeHint?.let { hint ->
+        OptionHintDialog(hint = hint, onDismiss = { activeHint = null })
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ToolChip(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     selected: Boolean,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
+    val clickMod = if (onLongClick != null) {
+        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    } else {
+        Modifier.clickable(onClick = onClick)
+    }
     Surface(
         modifier = Modifier
             .clip(RoundedCornerShape(9.dp))
-            .clickable(onClick = onClick),
+            .then(clickMod),
         color = if (selected) Color(0xFF1F9A7B) else Color(0xFF173D36),
         shape = RoundedCornerShape(9.dp),
         border = BorderStroke(1.dp, if (selected) Color(0xFF27D99A) else Color(0xFF285950))

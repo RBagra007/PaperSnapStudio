@@ -103,7 +103,15 @@ data class AppSettings(
     val formAddress: String = "",
     val formGstin: String = "",
     val accentTheme: AccentTheme = AccentTheme.EMERALD,
-    val autoBackupKeepCount: Int = 0
+    val autoBackupKeepCount: Int = 0,
+    val appLockSecretType: LockSecretType = LockSecretType.PIN,
+    val appPinLength: Int = 4,
+    val vaultSeparateLockEnabled: Boolean = false,
+    val vaultSecretHash: String? = null,
+    val vaultSecretType: LockSecretType = LockSecretType.PIN,
+    val vaultPinLength: Int = 4,
+    val vaultUseBiometric: Boolean = true,
+    val vaultUseDeviceCredential: Boolean = false
 )
 
 data class StorageBreakdown(

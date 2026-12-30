@@ -9,6 +9,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -70,6 +71,7 @@ import com.papersnap.studio.core.BackupRetentionHelper
 import com.papersnap.studio.core.DocumentFolder
 import com.papersnap.studio.core.DocumentNamingHelper
 import com.papersnap.studio.core.EnhancementFilter
+import com.papersnap.studio.core.LockSecretType
 import com.papersnap.studio.core.OcrLanguage
 import com.papersnap.studio.core.ScanProfile
 import com.papersnap.studio.core.SecurityLock
@@ -112,15 +114,16 @@ fun SettingsDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var showPinSetup by remember { mutableStateOf(false) }
+    var secretSetupTarget by remember { mutableStateOf<Pair<Boolean, LockSecretType>?>(null) }
     var showAutoBackupPwDialog by remember { mutableStateOf(false) }
     var confirmCleanOriginals by remember { mutableStateOf(false) }
     var phoneLockWarning by remember { mutableStateOf<String?>(null) }
+    var vaultLockWarning by remember { mutableStateOf<String?>(null) }
 
     BackHandler {
         when {
             showAutoBackupPwDialog -> showAutoBackupPwDialog = false
-            showPinSetup -> showPinSetup = false
+            secretSetupTarget != null -> secretSetupTarget = null
             else -> onDismiss()
         }
     }
@@ -263,25 +266,26 @@ fun SettingsDialog(
                         }
                     }
 
-                    // Privacy & Security (App Lock / Phone Lock / Vault PIN)
+                    // App Lock (Whole App: PIN / Password / Fingerprint / Phone Lock)
                     Surface(
                         color = PaperSnapColors.CardAlt,
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
                     ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Rounded.Lock, contentDescription = null, tint = PaperSnapColors.BrandGreen, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Security & ID Vault", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                                Text("App Lock (Whole App)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
                             }
+                            val appSecretLabel = if (settings.appLockSecretType == LockSecretType.PASSWORD) "Password" else "${settings.appPinLength}-digit PIN"
                             SettingsSwitchRow(
-                                title = "App Lock",
+                                title = "Enable App Lock",
                                 subtitle = when {
-                                    settings.appLockEnabled && settings.useDeviceCredential && settings.appPinHash != null -> "Protected by Phone Lock + custom 4-digit PIN."
-                                    settings.appLockEnabled && settings.useDeviceCredential -> "Uses your phone screen lock (PIN/Pattern/Fingerprint)."
-                                    settings.appLockEnabled -> "Locks app on startup and secures Vault documents."
-                                    else -> "Protect PaperSnap & Vault using Phone Lock or a 4-digit PIN."
+                                    settings.appLockEnabled && settings.useDeviceCredential && settings.appPinHash != null -> "Protected by Phone Lock + $appSecretLabel."
+                                    settings.appLockEnabled && settings.useDeviceCredential -> "Uses phone screen lock (PIN/Pattern/Password/Fingerprint)."
+                                    settings.appLockEnabled && settings.appPinHash != null -> "Locked with custom $appSecretLabel${if (settings.useBiometricLock) " + Fingerprint" else ""}."
+                                    else -> "Lock the entire app with PIN, Password, Fingerprint, or Phone Lock."
                                 },
                                 checked = settings.appLockEnabled,
                                 onCheckedChange = { enable ->
@@ -293,7 +297,7 @@ fun SettingsDialog(
                                     } else if (isDeviceScreenLockSet(context)) {
                                         onSettingsChange(settings.copy(appLockEnabled = true, useDeviceCredential = true))
                                     } else {
-                                        showPinSetup = true
+                                        secretSetupTarget = false to LockSecretType.PIN
                                     }
                                 }
                             )
@@ -331,34 +335,165 @@ fun SettingsDialog(
                             if (settings.appPinHash != null && !settings.useDeviceCredential) {
                                 SettingsSwitchRow(
                                     title = "Fingerprint / Face unlock",
-                                    subtitle = "Allow biometric unlock alongside your custom PIN.",
+                                    subtitle = "Allow biometric fingerprint/face unlock alongside your $appSecretLabel.",
                                     checked = settings.useBiometricLock,
                                     onCheckedChange = { onSettingsChange(settings.copy(useBiometricLock = it)) }
                                 )
                             }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                                 OutlinedButton(
-                                    onClick = { showPinSetup = true },
+                                    onClick = { secretSetupTarget = false to LockSecretType.PIN },
                                     modifier = Modifier.weight(1f).height(36.dp),
                                     shape = RoundedCornerShape(8.dp),
-                                    border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                                    border = BorderStroke(1.dp, PaperSnapColors.LineHairline),
+                                    contentPadding = PaddingValues(horizontal = 6.dp)
                                 ) {
                                     Text(
-                                        text = if (settings.appPinHash != null) "Change PIN" else "Add 4-digit PIN",
-                                        fontSize = 11.5.sp,
+                                        text = if (settings.appPinHash != null && settings.appLockSecretType == LockSecretType.PIN) "Change PIN" else "Set PIN",
+                                        fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = PaperSnapColors.InkPrimary
+                                        color = PaperSnapColors.InkPrimary,
+                                        maxLines = 1
                                     )
                                 }
-                                if (settings.appPinHash != null && settings.useDeviceCredential) {
-                                    OutlinedButton(
-                                        onClick = { onSettingsChange(settings.copy(appPinHash = null)) },
-                                        modifier = Modifier.weight(1f).height(36.dp),
-                                        shape = RoundedCornerShape(8.dp),
-                                        border = BorderStroke(1.dp, PaperSnapColors.DangerRed.copy(alpha = 0.4f))
-                                    ) {
-                                        Text("Remove PIN", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.DangerRed)
+                                OutlinedButton(
+                                    onClick = { secretSetupTarget = false to LockSecretType.PASSWORD },
+                                    modifier = Modifier.weight(1f).height(36.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, PaperSnapColors.LineHairline),
+                                    contentPadding = PaddingValues(horizontal = 6.dp)
+                                ) {
+                                    Text(
+                                        text = if (settings.appPinHash != null && settings.appLockSecretType == LockSecretType.PASSWORD) "Change Password" else "Set Password",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PaperSnapColors.InkPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            if (settings.appPinHash != null && settings.useDeviceCredential) {
+                                TextButton(
+                                    onClick = { onSettingsChange(settings.copy(appPinHash = null)) },
+                                    modifier = Modifier.align(Alignment.End)
+                                ) {
+                                    Text("Remove custom $appSecretLabel", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.DangerRed)
+                                }
+                            }
+                        }
+                    }
+
+                    // Separate Secret ID Vault Lock (Independent PIN / Password / Fingerprint / Phone Lock)
+                    Surface(
+                        color = PaperSnapColors.CardAlt,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Lock, contentDescription = null, tint = Color(0xFF6D28D9), modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Secret ID Vault Lock (Separate)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                            }
+                            val vaultSecretLabel = if (settings.vaultSecretType == LockSecretType.PASSWORD) "Password" else "${settings.vaultPinLength}-digit PIN"
+                            SettingsSwitchRow(
+                                title = "Separate Vault Password / PIN",
+                                subtitle = when {
+                                    settings.vaultSeparateLockEnabled && settings.vaultSecretHash != null ->
+                                        "Vault uses its own $vaultSecretLabel${if (settings.vaultUseBiometric) " + Fingerprint" else ""}."
+                                    settings.vaultSeparateLockEnabled && settings.vaultUseDeviceCredential ->
+                                        "Vault uses Phone Lock independently."
+                                    else ->
+                                        "Set a separate PIN or Password exclusively for locked IDs in Vault."
+                                },
+                                checked = settings.vaultSeparateLockEnabled,
+                                onCheckedChange = { enable ->
+                                    vaultLockWarning = null
+                                    if (!enable) {
+                                        onSettingsChange(settings.copy(vaultSeparateLockEnabled = false))
+                                    } else if (settings.vaultSecretHash != null || settings.vaultUseDeviceCredential) {
+                                        onSettingsChange(settings.copy(vaultSeparateLockEnabled = true))
+                                    } else {
+                                        secretSetupTarget = true to LockSecretType.PASSWORD
                                     }
+                                }
+                            )
+                            if (settings.vaultSeparateLockEnabled) {
+                                SettingsSwitchRow(
+                                    title = "Vault Fingerprint / Face",
+                                    subtitle = "Allow biometric unlock for Vault documents.",
+                                    checked = settings.vaultUseBiometric,
+                                    onCheckedChange = { onSettingsChange(settings.copy(vaultUseBiometric = it)) }
+                                )
+                                SettingsSwitchRow(
+                                    title = "Vault Phone Lock",
+                                    subtitle = "Also allow Android screen lock to open Vault.",
+                                    checked = settings.vaultUseDeviceCredential,
+                                    onCheckedChange = { enable ->
+                                        if (enable) {
+                                            if (isDeviceScreenLockSet(context)) {
+                                                vaultLockWarning = null
+                                                onSettingsChange(settings.copy(vaultUseDeviceCredential = true))
+                                            } else {
+                                                vaultLockWarning = "Set a phone lock in Android Settings first."
+                                            }
+                                        } else {
+                                            vaultLockWarning = null
+                                            val keepOn = !settings.vaultSecretHash.isNullOrBlank()
+                                            onSettingsChange(settings.copy(vaultUseDeviceCredential = false, vaultSeparateLockEnabled = keepOn))
+                                        }
+                                    }
+                                )
+                            }
+                            vaultLockWarning?.let { warning ->
+                                Text(warning, fontSize = 11.sp, color = PaperSnapColors.DangerRed)
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                OutlinedButton(
+                                    onClick = { secretSetupTarget = true to LockSecretType.PIN },
+                                    modifier = Modifier.weight(1f).height(36.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, PaperSnapColors.LineHairline),
+                                    contentPadding = PaddingValues(horizontal = 6.dp)
+                                ) {
+                                    Text(
+                                        text = if (settings.vaultSecretHash != null && settings.vaultSecretType == LockSecretType.PIN) "Change PIN" else "Vault PIN",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PaperSnapColors.InkPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { secretSetupTarget = true to LockSecretType.PASSWORD },
+                                    modifier = Modifier.weight(1f).height(36.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, PaperSnapColors.LineHairline),
+                                    contentPadding = PaddingValues(horizontal = 6.dp)
+                                ) {
+                                    Text(
+                                        text = if (settings.vaultSecretHash != null && settings.vaultSecretType == LockSecretType.PASSWORD) "Change Pass" else "Vault Password",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PaperSnapColors.InkPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            if (settings.vaultSeparateLockEnabled || settings.vaultSecretHash != null) {
+                                TextButton(
+                                    onClick = {
+                                        onSettingsChange(
+                                            settings.copy(
+                                                vaultSeparateLockEnabled = false,
+                                                vaultSecretHash = null,
+                                                vaultUseDeviceCredential = false
+                                            )
+                                        )
+                                    },
+                                    modifier = Modifier.align(Alignment.End)
+                                ) {
+                                    Text("Remove separate Vault lock", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.DangerRed)
                                 }
                             }
                         }
@@ -1108,33 +1243,63 @@ fun SettingsDialog(
         }
     }
 
-    if (showPinSetup) {
-        var pin1 by remember { mutableStateOf("") }
-        var pin2 by remember { mutableStateOf("") }
-        var err by remember { mutableStateOf<String?>(null) }
+    secretSetupTarget?.let { (isVault, initialType) ->
+        var chosenType by remember(isVault, initialType) { mutableStateOf(initialType) }
+        var secret1 by remember(isVault, chosenType) { mutableStateOf("") }
+        var secret2 by remember(isVault, chosenType) { mutableStateOf("") }
+        var err by remember(isVault, chosenType) { mutableStateOf<String?>(null) }
+        val targetLabel = if (isVault) "Vault" else "App Lock"
         AlertDialog(
-            onDismissRequest = { showPinSetup = false },
+            onDismissRequest = { secretSetupTarget = null },
             containerColor = PaperSnapColors.CardWhite,
-            title = { Text("Set 4-digit PIN", fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary) },
+            title = { Text("Set $targetLabel ${chosenType.label}", fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        ChoicePill("PIN (4–6)", chosenType == LockSecretType.PIN, Modifier.weight(1f)) {
+                            chosenType = LockSecretType.PIN
+                        }
+                        ChoicePill("Password", chosenType == LockSecretType.PASSWORD, Modifier.weight(1f)) {
+                            chosenType = LockSecretType.PASSWORD
+                        }
+                    }
                     OutlinedTextField(
-                        value = pin1,
-                        onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pin1 = it },
+                        value = secret1,
+                        onValueChange = { raw ->
+                            secret1 = if (chosenType == LockSecretType.PIN) {
+                                raw.filter(Char::isDigit).take(6)
+                            } else {
+                                raw.take(64)
+                            }
+                            err = null
+                        },
                         singleLine = true,
-                        label = { Text("New PIN (4 digits)") },
+                        label = {
+                            Text(if (chosenType == LockSecretType.PIN) "New PIN (4–6 digits)" else "New Password (min 4 chars)")
+                        },
                         visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = if (chosenType == LockSecretType.PIN) KeyboardType.NumberPassword else KeyboardType.Password
+                        ),
                         colors = textFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
-                        value = pin2,
-                        onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pin2 = it },
+                        value = secret2,
+                        onValueChange = { raw ->
+                            secret2 = if (chosenType == LockSecretType.PIN) {
+                                raw.filter(Char::isDigit).take(6)
+                            } else {
+                                raw.take(64)
+                            }
+                            err = null
+                        },
                         singleLine = true,
-                        label = { Text("Confirm PIN") },
+                        label = { Text("Confirm ${chosenType.label}") },
                         visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = if (chosenType == LockSecretType.PIN) KeyboardType.NumberPassword else KeyboardType.Password
+                        ),
                         colors = textFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1142,27 +1307,44 @@ fun SettingsDialog(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showPinSetup = false }) { Text("Cancel", color = PaperSnapColors.InkPrimary) }
+                TextButton(onClick = { secretSetupTarget = null }) { Text("Cancel", color = PaperSnapColors.InkPrimary) }
             },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = PaperSnapColors.BrandGreen),
                     onClick = {
                         when {
-                            !SecurityLock.isValidPin(pin1) -> err = "Enter exactly 4 numeric digits."
-                            pin1 != pin2 -> err = "PINs do not match."
+                            !SecurityLock.isValidSecret(secret1, chosenType) -> {
+                                err = if (chosenType == LockSecretType.PIN) {
+                                    "Enter 4 to 6 numeric digits."
+                                } else {
+                                    "Enter 4 to 64 characters."
+                                }
+                            }
+                            secret1 != secret2 -> err = "${chosenType.label}s do not match."
                             else -> {
-                                onSettingsChange(
+                                val hashed = SecurityLock.hashSecret(secret1)
+                                val updated = if (isVault) {
+                                    settings.copy(
+                                        vaultSeparateLockEnabled = true,
+                                        vaultSecretHash = hashed,
+                                        vaultSecretType = chosenType,
+                                        vaultPinLength = if (chosenType == LockSecretType.PIN) secret1.length else settings.vaultPinLength
+                                    )
+                                } else {
                                     settings.copy(
                                         appLockEnabled = true,
-                                        appPinHash = SecurityLock.hashPin(pin1)
+                                        appPinHash = hashed,
+                                        appLockSecretType = chosenType,
+                                        appPinLength = if (chosenType == LockSecretType.PIN) secret1.length else settings.appPinLength
                                     )
-                                )
-                                showPinSetup = false
+                                }
+                                onSettingsChange(updated)
+                                secretSetupTarget = null
                             }
                         }
                     }
-                ) { Text("Save PIN", color = Color.White, fontWeight = FontWeight.Bold) }
+                ) { Text("Save ${chosenType.label}", color = Color.White, fontWeight = FontWeight.Bold) }
             }
         )
     }
