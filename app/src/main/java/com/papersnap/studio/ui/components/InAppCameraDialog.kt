@@ -163,6 +163,7 @@ fun InAppCameraDialog(
     initialAutoCapture: Boolean = false,
     volumeShutterEnabled: Boolean = true,
     volumeShutterSignal: Int = 0,
+    cropSensitivity: Int = 50,
     scanMode: CameraScanMode = CameraScanMode.DOCUMENT,
     onPhotoCaptured: (File) -> Unit,
     onPhotoCapturedWithMode: ((File, CameraScanMode) -> Unit)? = null,
@@ -224,6 +225,7 @@ fun InAppCameraDialog(
     val currentActiveMode by rememberUpdatedState(activeMode)
     val currentIsCapturing by rememberUpdatedState(isCapturing)
     val currentAutoCaptureEnabled by rememberUpdatedState(autoCaptureEnabled)
+    val currentCropSensitivity by rememberUpdatedState(cropSensitivity)
     val currentDismissedQrValue by rememberUpdatedState(dismissedQrValue)
     val lumaScratch = remember { LumaScratch() }
     val overlayPath = remember { Path() }
@@ -494,7 +496,7 @@ fun InAppCameraDialog(
                         if (shouldRunDoc) {
                             lastAnalysisAt = now
                             try {
-                                val result = analyzeDocumentBounds(imageProxy, lumaScratch)
+                                val result = analyzeDocumentBounds(imageProxy, lumaScratch, currentCropSensitivity)
                                 mainExecutor.execute {
                                     if (result != null) {
                                         val prevTarget = targetQuad
@@ -1572,7 +1574,7 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
  * across the full frame (avoiding border clipping), reusing [scratch] to minimize GC churn,
  * and runs pure-Kotlin multi-strategy document corner detection.
  */
-private fun analyzeDocumentBounds(proxy: ImageProxy, scratch: LumaScratch): LiveOverlayQuad? {
+private fun analyzeDocumentBounds(proxy: ImageProxy, scratch: LumaScratch, cropSensitivity: Int = 50): LiveOverlayQuad? {
     val plane = proxy.planes.firstOrNull() ?: return null
     val srcW = proxy.width
     val srcH = proxy.height
@@ -1629,7 +1631,7 @@ private fun analyzeDocumentBounds(proxy: ImageProxy, scratch: LumaScratch): Live
     }
     buffer.rewind()
 
-    val detected = GeometryProcessor.detectDocumentQuadFromLuma(luma, dstW, dstH, scratch.workspace)
+    val detected = GeometryProcessor.detectDocumentQuadFromLuma(luma, dstW, dstH, scratch.workspace, sensitivity = cropSensitivity)
     if (!detected.foundDocument || detected.confidence < 0.30f) return null
 
     val normalized = detected.quad.map { pt ->

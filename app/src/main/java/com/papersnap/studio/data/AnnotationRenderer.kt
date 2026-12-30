@@ -138,14 +138,16 @@ object AnnotationRenderer {
                     val cy = t + boxH * 0.5f
                     val colorInt = ann.colorArgb.toInt()
 
-                    // Clean bordered stamp look
-                    fillPaint.color = Color.WHITE
-                    fillPaint.alpha = 185
-                    canvas.drawRoundRect(RectF(l, t, l + boxW, t + boxH), 8f, 8f, fillPaint)
-                    strokePaint.color = colorInt
-                    strokePaint.alpha = 230
-                    strokePaint.strokeWidth = (minDim * 0.0045f).coerceIn(2f, 6f)
-                    canvas.drawRoundRect(RectF(l, t, l + boxW, t + boxH), 8f, 8f, strokePaint)
+                    // Clean bordered stamp look unless transparent background is chosen
+                    if (!ann.transparentBg) {
+                        fillPaint.color = Color.WHITE
+                        fillPaint.alpha = 185
+                        canvas.drawRoundRect(RectF(l, t, l + boxW, t + boxH), 8f, 8f, fillPaint)
+                        strokePaint.color = colorInt
+                        strokePaint.alpha = 230
+                        strokePaint.strokeWidth = (minDim * 0.0045f).coerceIn(2f, 6f)
+                        canvas.drawRoundRect(RectF(l, t, l + boxW, t + boxH), 8f, 8f, strokePaint)
+                    }
 
                     val lines = label.lines().map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf(label) }
                     textPaint.color = colorInt

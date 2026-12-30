@@ -14,6 +14,18 @@ enum class LockSecretType(val wireValue: String, val label: String) {
     }
 }
 
+enum class AppLockTimeout(val wireValue: String, val label: String, val timeoutMillis: Long) {
+    IMMEDIATE("immediate", "Immediately", 0L),
+    ONE_MIN("1m", "1 min", 60_000L),
+    FIVE_MIN("5m", "5 min", 5 * 60_000L),
+    FIFTEEN_MIN("15m", "15 min", 15 * 60_000L);
+
+    companion object {
+        fun fromWire(value: String?): AppLockTimeout =
+            entries.firstOrNull { it.wireValue.equals(value, ignoreCase = true) } ?: ONE_MIN
+    }
+}
+
 /**
  * Pure-Kotlin salted SHA-256 PIN / Password hashing and Trash auto-empty retention helpers.
  * Never persists raw PIN digits or passwords to disk.
@@ -21,6 +33,16 @@ enum class LockSecretType(val wireValue: String, val label: String) {
 object SecurityLock {
 
     private const val DAY_MS = 86_400_000L
+
+    fun shouldLockOnResume(
+        backgroundedAtMillis: Long?,
+        nowMillis: Long,
+        timeout: AppLockTimeout
+    ): Boolean {
+        if (backgroundedAtMillis == null || backgroundedAtMillis <= 0L) return false
+        val elapsed = (nowMillis - backgroundedAtMillis).coerceAtLeast(0L)
+        return elapsed >= timeout.timeoutMillis
+    }
 
     fun isValidPin(pin: String): Boolean = pin.length in 4..6 && pin.all { it.isDigit() }
 

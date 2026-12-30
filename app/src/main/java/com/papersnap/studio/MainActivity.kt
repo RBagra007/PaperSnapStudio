@@ -126,10 +126,13 @@ import com.papersnap.studio.ui.components.ExportSheetMode
 import com.papersnap.studio.ui.components.FolderColorPalette
 import com.papersnap.studio.ui.components.IdCardPreviewDialog
 import com.papersnap.studio.ui.components.InAppCameraDialog
+import com.papersnap.studio.ui.components.LanTransferDialog
 import com.papersnap.studio.ui.components.LocalSavedSignatures
 import com.papersnap.studio.ui.components.ManageFoldersDialog
 import com.papersnap.studio.ui.components.MarginTrimDialog
+import com.papersnap.studio.ui.components.PageCompareDialog
 import com.papersnap.studio.ui.components.PageMarkupDialog
+import com.papersnap.studio.ui.components.PageVersionHistoryDialog
 import com.papersnap.studio.ui.components.PaperSnapTopBar
 import com.papersnap.studio.ui.components.PassportPhotoDialog
 import com.papersnap.studio.ui.components.PdfCompressorDialog
@@ -138,8 +141,11 @@ import com.papersnap.studio.ui.components.ProofCollageDialog
 import com.papersnap.studio.ui.components.QrGeneratorDialog
 import com.papersnap.studio.ui.components.QrLogDialog
 import com.papersnap.studio.ui.components.ReorderPagesDialog
+import com.papersnap.studio.ui.components.RgbColorPickerDialog
+import com.papersnap.studio.ui.components.RgbSwatchButton
 import com.papersnap.studio.ui.components.SettingsDialog
 import com.papersnap.studio.ui.components.SignatureStampManagerDialog
+import com.papersnap.studio.ui.components.SplitDocumentDialog
 import com.papersnap.studio.ui.screens.DocsScreen
 import com.papersnap.studio.ui.screens.EditScreen
 import com.papersnap.studio.ui.screens.ExportScreen
@@ -392,6 +398,13 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val state by viewModel.uiState.collectAsState()
+            androidx.compose.runtime.LaunchedEffect(state.appSettings.blockScreenshots) {
+                if (state.appSettings.blockScreenshots) {
+                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
             val appStrings = remember(state.appSettings.language) {
                 LocalizedStrings.forLanguage(state.appSettings.language)
             }
@@ -474,8 +487,14 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        viewModel.onAppForegrounded()
+    }
+
     override fun onStop() {
         super.onStop()
+        viewModel.onAppBackgrounded()
         viewModel.flushLibrarySave()
     }
 
@@ -1090,240 +1109,28 @@ private fun PaperSnapApp(
                     viewModel.setTab(target)
                 }
                 if (isWide) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding)
-                            .imePadding()
-                            .padding(horizontal = 20.dp, vertical = 14.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(bottom = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (state.activeTab == StudioTab.DOCS) {
-                                WideModeChip("${strings.tabDocs} (${state.liveDocumentsCount})", true) {}
-                            } else {
-                                IconButton(
-                                    onClick = { viewModel.setTab(StudioTab.DOCS) },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        Icons.AutoMirrored.Rounded.ArrowBack,
-                                        contentDescription = "Back to Docs",
-                                        tint = PaperSnapColors.InkPrimary
-                                    )
-                                }
-                                WideModeChip(state.activeDocument?.title ?: "Active workspace", true) {}
-                            }
-                        }
-
-                        if (state.activeTab == StudioTab.DOCS) {
-                            Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                                DocsScreen(
-                                    state = state,
-                                    repository = viewModel.repository,
-                                    gridColumns = 4,
-                                    onSearchChange = viewModel::updateSearchQuery,
-                                    onSortChange = viewModel::updateSortOrder,
-                                    onFilterChange = viewModel::selectLibraryFilterWithVaultGuard,
-                                    onCreateFolder = viewModel::openCreateFolderDialog,
-                                    onToggleViewMode = viewModel::toggleDocsViewMode,
-                                    onScanNewDoc = { onLaunchCamera(true) },
-                                    onScanIdCard = onLaunchIdCardCamera,
-                                    onScanQr = onLaunchQrCamera,
-                                    onOpenQrLog = viewModel::openQrLogDialog,
-                                    onImportPhotosNewDoc = { onPickPhotos(true) },
-                                    onImportPdf = onImportPdf,
-                                    onMergePdfFiles = onMergePdfFiles,
-                                    onExtractPdfPages = onExtractPdfPages,
-                                    onImportProject = onImportProject,
-                                    onMergeDocs = viewModel::openMergeDialog,
-                                    onCreateSampleDoc = { viewModel.addSamplePage(createNewDoc = true) },
-                                    onOpenDocument = { viewModel.openDocument(it.id, StudioTab.PAGES) },
-                                    onExportDocument = { viewModel.openDocument(it.id, StudioTab.EXPORT) },
-                                    onShareDocumentPdf = viewModel::shareDocumentPdf,
-                                    onToggleFavorite = { viewModel.toggleFavorite(it.id) },
-                                    onTogglePin = { viewModel.togglePinDocument(it.id) },
-                                    onToggleVaultLock = { viewModel.toggleVaultLock(it.id) },
-                                    onManageTags = viewModel::openTagsDialog,
-                                    onSetExpiry = viewModel::openExpiryDialog,
-                                    onPinDocToHome = onPinDocToHome,
-                                    onTriggerBackup = { showBackupPasswordPrompt = true },
-                                    onMoveToFolder = viewModel::requestMoveToFolder,
-                                    onRenameDocument = viewModel::requestRenameDocument,
-                                    onDeleteDocument = {
-                                        if (it.isTrashed) viewModel.requestDeleteDocument(it) else viewModel.moveDocumentToTrash(it.id)
-                                    },
-                                    onRestoreDocument = { viewModel.restoreDocument(it.id) },
-                                    onEmptyTrash = viewModel::requestEmptyTrash,
-                                    onBulkMoveToFolder = viewModel::requestBulkMoveToFolder,
-                                    onBulkMerge = viewModel::openMergeDialogWithSelection,
-                                    onBulkAddTag = viewModel::bulkAddTagToDocs,
-                                    onBulkOcr = viewModel::bulkRunOcrOnDocs,
-                                    onSelectScanProfile = viewModel::updateActiveScanProfile,
-                                    onSelectQuickScanFolder = viewModel::updateQuickScanFolder,
-                                    onBulkToggleVaultLock = viewModel::bulkToggleVaultLock,
-                                    onBulkTrash = viewModel::bulkTrashDocuments,
-                                    onBulkRestore = viewModel::bulkRestoreDocuments,
-                                    onBulkDeleteForever = viewModel::bulkDeleteDocumentsForever,
-                                    onCompressPdf = onCompressPdf,
-                                    onOpenQrGenerator = viewModel::openQrGeneratorDialog,
-                                    onOpenExpenseDashboard = viewModel::openExpenseDashboardDialog,
-                                    onOpenDiffDialog = viewModel::openDiffDialog,
-                                    onOpenCollageDialog = viewModel::openCollageDialog,
-                                    onOpenExpiryChecklist = viewModel::openExpiryChecklistDialog,
-                                    onBulkWatermark = viewModel::openBatchWatermarkDialog,
-                                    onManageFolders = viewModel::openManageFoldersDialog,
-                                    onEditFolder = viewModel::openEditFolderDialog
-                                )
-                                Spacer(modifier = Modifier.height(24.dp))
-                            }
-                        } else {
-                            Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                Column(modifier = Modifier.weight(1.45f).verticalScroll(rememberScrollState())) {
-                                    PagesScreen(
-                                        state = state,
-                                        repository = viewModel.repository,
-                                        gridColumns = 3,
-                                        onBackToDocs = { viewModel.setTab(StudioTab.DOCS) },
-                                        onRenameActiveDoc = { state.activeDocument?.let(viewModel::requestRenameDocument) },
-                                        onOpenCamera = { onLaunchCamera(false) },
-                                        onAddPhotos = { onPickPhotos(false) },
-                                        onImportProject = onImportProject,
-                                        onTrySample = { viewModel.addSamplePage(createNewDoc = false) },
-                                        onSplitRange = viewModel::openSplitRangeDialog,
-                                        onDismissNotice = viewModel::dismissNotice,
-                                        onSelectPage = { viewModel.selectPage(it, navigateToEdit = false) },
-                                        onEditPage = { viewModel.selectPage(it, navigateToEdit = false) },
-                                        onDuplicatePage = viewModel::duplicatePage,
-                                        onMovePageToDoc = viewModel::requestMovePageToDoc,
-                                        onMovePage = viewModel::movePage,
-                                        onDeletePage = viewModel::deletePage,
-                                        onBulkExportSelected = viewModel::exportOnlySelectedPages,
-                                        onBulkShareSelected = viewModel::shareSelectedPagesAsPdf,
-                                        onBulkSplitSelected = viewModel::bulkSplitPagesToNewDoc,
-                                        onBulkMoveSelectedToDoc = viewModel::requestBulkMovePagesToDoc,
-                                        onBulkDeleteSelected = viewModel::bulkDeletePages,
-                                        onSaveProject = onSaveProject,
-                                        onClearAll = viewModel::requestClearAll,
-                                        onRemoveDuplicatePages = viewModel::removeDuplicatePagesInActiveDoc,
-                                        onToggleRecordVoiceMemo = onRequestVoiceMemoRecord,
-                                        onTogglePlayVoiceMemo = viewModel::togglePlayVoiceMemo,
-                                        onDeleteVoiceMemo = viewModel::deleteVoiceMemo,
-                                        onOpenCollageDialog = viewModel::openCollageDialog,
-                                        onOpenDiffDialog = viewModel::openDiffDialog,
-                                        onOpenExpenseDashboard = viewModel::openExpenseDashboardDialog,
-                                        onOpenReorderDialog = viewModel::openReorderDialog,
-                                        onOpenReader = viewModel::openDocumentViewer,
-                                        onOpenMarginTrim = viewModel::openMarginTrimDialog
-                                    )
-                                    Spacer(modifier = Modifier.height(24.dp))
-                                }
-                                Column(
-                                    modifier = Modifier.weight(0.95f).verticalScroll(rememberScrollState()),
-                                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                                ) {
-                                    EditScreen(
-                                        state = state,
-                                        repository = viewModel.repository,
-                                        showLargePreview = true,
-                                        pinPreview = false,
-                                        onSelectAdjacent = viewModel::selectAdjacentPage,
-                                        onNameChange = viewModel::updatePageName,
-                                        onFilterChange = viewModel::updateFilter,
-                                        onContrastChange = viewModel::updateContrast,
-                                        onBrightnessChange = viewModel::updateBrightness,
-                                        onSaturationChange = viewModel::updateSaturation,
-                                        onSharpnessChange = viewModel::updateSharpness,
-                                        onAntiGlareChange = viewModel::updateAntiGlare,
-                                        onBwThresholdChange = viewModel::updateBwThreshold,
-                                        onSliderCommit = viewModel::commitEditCheckpoint,
-                                        onApplyFilterToAll = viewModel::applyEnhancementToAllPages,
-                                        onUndoEdit = viewModel::undoSelectedPageEdit,
-                                        onRedoEdit = viewModel::redoSelectedPageEdit,
-                                        onRotate = viewModel::rotateSelectedPage,
-                                        onCrop = { viewModel.openCropModal(autoDetect = false) },
-                                        onDetectCorners = { viewModel.openCropModal(autoDetect = true) },
-                                        onOpenMarkup = viewModel::openMarkupDialog,
-                                        onAutoMaskPrivacy = viewModel::autoMaskPrivacyOnSelected,
-                                        onSplitBook = viewModel::splitSelectedPageAsBook,
-                                        onRevertCrop = viewModel::revertSelectedPageCrop,
-                                        onOcrLanguageChange = viewModel::updateOcrLanguage,
-                                        onRunOcr = viewModel::runOcrOnSelected,
-                                        onRunOcrAll = viewModel::runOcrOnAllPages,
-                                        onApplySuggestedTitle = viewModel::applySuggestedDocTitle,
-                                        onExportThisPage = {
-                                            state.selectedPage?.let { viewModel.exportOnlySelectedPages(setOf(it.id)) }
-                                        },
-                                        onToggleReadAloud = viewModel::toggleReadAloud,
-                                        onExtractReceipt = viewModel::extractReceiptFromSelected,
-                                        onTextChange = viewModel::updatePageText,
-                                        onCopyText = { viewModel.showToast("Text copied to clipboard") },
-                                        onBookmarkTitleChange = viewModel::updatePageBookmarkTitle,
-                                        onRemoveFingers = viewModel::removeFingersOnSelected,
-                                        onDewarpBook = viewModel::dewarpSelectedBookPage,
-                                        onOpenPassportSheet = viewModel::openPassportDialog,
-                                        onOpenBusinessCard = viewModel::openBusinessCardDialog,
-                                        onOpenReader = viewModel::openDocumentViewer,
-                                        onOpenMarginTrim = viewModel::openMarginTrimDialog,
-                                        onCleanOcrText = viewModel::cleanSelectedPageOcrText
-                                    )
-                                    ExportScreen(
-                                        state = state,
-                                        repository = viewModel.repository,
-                                        savedSignatures = state.savedSignatures,
-                                        onToggleExportPage = viewModel::toggleExportPageSelection,
-                                        onSelectAllExportPages = viewModel::setExportAllPages,
-                                        onClearExportPageSelection = viewModel::setExportNoPages,
-                                        onApplyPreset = viewModel::applyExportPreset,
-                                        onOpenExportSheet = viewModel::openExportSheet,
-                                        onFileNameChange = viewModel::updatePdfFileName,
-                                        onPaperSizeChange = viewModel::updatePaperSize,
-                                        onOrientationChange = viewModel::updateOrientation,
-                                        onQualityChange = viewModel::updatePdfQuality,
-                                        onMarginChange = viewModel::updateMargin,
-                                        onPagesPerSheetChange = viewModel::updatePagesPerSheet,
-                                        onTargetMaxKbChange = viewModel::updateTargetMaxSizeKb,
-                                        onWatermarkTextChange = viewModel::updateWatermarkText,
-                                        onWatermarkSignatureChange = viewModel::updateWatermarkSignatureId,
-                                        onWatermarkPositionChange = viewModel::updateWatermarkPosition,
-                                        onWatermarkOpacityChange = viewModel::updateWatermarkOpacity,
-                                        onWatermarkAngleChange = viewModel::updateWatermarkAngleDeg,
-                                        onAddBookmarksChange = viewModel::updateAddBookmarks,
-                                        onDarkReadingModeChange = viewModel::updateDarkReadingMode,
-                                        onBookletModeChange = viewModel::updateBookletMode,
-                                        onHeaderChange = viewModel::updateHeaderText,
-                                        onFooterChange = viewModel::updateFooterText,
-                                        onDateStampChange = viewModel::updateAddDateStamp,
-                                        onPageNumbersChange = viewModel::updateAddPageNumbers,
-                                        onTextLayerChange = viewModel::updateAddTextLayer,
-                                        onExportPdf = viewModel::exportPdf,
-                                        onExportImages = viewModel::exportImagesAndShare,
-                                        onExportLongImage = viewModel::exportLongImageAndShare,
-                                        onExportDocx = viewModel::exportDocxAndShare,
-                                        onExportXlsx = viewModel::exportXlsxAndShare,
-                                        onExportReceiptCsv = viewModel::exportReceiptsCsvAndShare,
-                                        onExportTableCsv = viewModel::exportStructuredTableCsvAndShare,
-                                        onExportText = viewModel::exportTxtOrMd,
-                                        onPrint = viewModel::printCurrentDocument,
-                                        onSharePdf = { state.lastExport?.let { onSharePdfPath(it.absolutePath, it.fileName) } },
-                                        onOpenPdf = onOpenPdf,
-                                        onSavePdfCopy = onSavePdfCopy,
-                                        onOpenOrBuildPdf = { viewModel.exportAndPerformPdfAction("open") },
-                                        onSaveOrBuildPdf = { viewModel.exportAndPerformPdfAction("save") },
-                                        onShareOrBuildPdf = { viewModel.exportAndPerformPdfAction("share") },
-                                        onSaveProject = onSaveProject,
-                                        onImportProject = onImportProject,
-                                        onRequestEncryptedBackup = { showBackupPasswordPrompt = true },
-                                        onRequestRestoreBackup = { showRestorePasswordPrompt = true }
-                                    )
-                                    Spacer(modifier = Modifier.height(24.dp))
-                                }
-                            }
-                        }
-                    }
+                    PaperSnapWideWorkspace(
+                        state = state,
+                        viewModel = viewModel,
+                        innerPadding = innerPadding,
+                        onLaunchCamera = onLaunchCamera,
+                        onLaunchIdCardCamera = onLaunchIdCardCamera,
+                        onLaunchQrCamera = onLaunchQrCamera,
+                        onPickPhotos = onPickPhotos,
+                        onPinDocToHome = onPinDocToHome,
+                        onImportPdf = onImportPdf,
+                        onMergePdfFiles = onMergePdfFiles,
+                        onExtractPdfPages = onExtractPdfPages,
+                        onCompressPdf = onCompressPdf,
+                        onRequestVoiceMemoRecord = onRequestVoiceMemoRecord,
+                        onImportProject = onImportProject,
+                        onSaveProject = onSaveProject,
+                        onSharePdfPath = onSharePdfPath,
+                        onOpenPdf = onOpenPdf,
+                        onSavePdfCopy = onSavePdfCopy,
+                        onRequestEncryptedBackup = { showBackupPasswordPrompt = true },
+                        onRequestRestoreBackup = { showRestorePasswordPrompt = true }
+                    )
                 } else if (state.activeTab == StudioTab.EDIT) {
                     // Keep scanned photo pinned at the top while sliders & controls scroll beneath it.
                     Box(
@@ -1377,7 +1184,15 @@ private fun PaperSnapApp(
                             onOpenBusinessCard = viewModel::openBusinessCardDialog,
                             onOpenReader = viewModel::openDocumentViewer,
                             onOpenMarginTrim = viewModel::openMarginTrimDialog,
-                            onCleanOcrText = viewModel::cleanSelectedPageOcrText
+                            onCleanOcrText = viewModel::cleanSelectedPageOcrText,
+                            onResetToDefault = viewModel::resetSelectedPageToDefault,
+                            onToggleHandwritingOcr = viewModel::toggleOcrHandwritingMode,
+                            onAutoWhiteBalanceChange = viewModel::updateAutoWhiteBalance,
+                            onOpenComparePages = viewModel::openComparePagesDialog,
+                            onOpenSplitDoc = viewModel::openSplitDocDialog,
+                            onSelectPageIndex = viewModel::selectPageByIndex,
+                            onAutoDeskew = viewModel::deskewSelectedPage,
+                            onOpenVersionHistory = viewModel::openVersionHistoryDialog
                         )
                     }
                 } else {
@@ -1530,6 +1345,8 @@ private fun PaperSnapApp(
                                 onOpenOrBuildPdf = { viewModel.exportAndPerformPdfAction("open") },
                                 onSaveOrBuildPdf = { viewModel.exportAndPerformPdfAction("save") },
                                 onShareOrBuildPdf = { viewModel.exportAndPerformPdfAction("share") },
+                                onLanTransferPdf = viewModel::prepareLanTransferForActivePdf,
+                                onExportZipBundle = viewModel::exportZipBundleAndShare,
                                 onSaveProject = onSaveProject,
                                 onImportProject = onImportProject,
                                 onRequestEncryptedBackup = { showBackupPasswordPrompt = true },
@@ -1547,9 +1364,21 @@ private fun PaperSnapApp(
             if (state.showCreateFolderDialog) {
                 var name by remember { mutableStateOf("") }
                 var selectedColor by remember { mutableLongStateOf(FolderColorPalette.first()) }
+                var showFolderRgbPicker by remember { mutableStateOf(false) }
                 val trimmed = name.trim()
                 val isDuplicate = DocumentLibraryCodec.folderNameExists(state.folders, trimmed)
                 val canCreate = trimmed.isNotEmpty() && !isDuplicate
+                if (showFolderRgbPicker) {
+                    RgbColorPickerDialog(
+                        title = "Folder Color (RGB)",
+                        initialColorArgb = selectedColor,
+                        onConfirm = { picked ->
+                            selectedColor = picked
+                            showFolderRgbPicker = false
+                        },
+                        onDismiss = { showFolderRgbPicker = false }
+                    )
+                }
                 AlertDialog(
                     onDismissRequest = viewModel::dismissCreateFolderDialog,
                     containerColor = PaperSnapColors.CardWhite,
@@ -1569,12 +1398,20 @@ private fun PaperSnapApp(
                                 colors = textFieldColors(),
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 FolderColorPalette.forEach { hex ->
                                     Box(modifier = Modifier.size(30.dp).clip(CircleShape).background(Color(hex)).clickable { selectedColor = hex }, contentAlignment = Alignment.Center) {
                                         if (selectedColor == hex) Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                                     }
                                 }
+                                RgbSwatchButton(
+                                    selectedColorArgb = selectedColor,
+                                    onClick = { showFolderRgbPicker = true }
+                                )
                             }
                         }
                     },
@@ -1607,6 +1444,8 @@ private fun PaperSnapApp(
                     folder = liveFolder,
                     allFolders = state.folders,
                     docCount = docCount,
+                    currentNamingTemplate = state.appSettings.folderNamingTemplates[liveFolder.id].orEmpty(),
+                    onSaveNamingTemplate = { tpl -> viewModel.updateFolderNamingTemplate(liveFolder.id, tpl) },
                     onSave = { newName, colorHex -> viewModel.updateFolder(liveFolder.id, newName, colorHex) },
                     onDelete = { viewModel.deleteFolder(liveFolder.id) },
                     onDismiss = viewModel::dismissEditFolderDialog
@@ -1706,6 +1545,7 @@ private fun PaperSnapApp(
                     }
                 }
                 var mergeTitle by remember { mutableStateOf("Merged Scan") }
+                val rangeDrafts = remember(state.preselectedMergeDocIds) { androidx.compose.runtime.mutableStateMapOf<String, String>() }
                 AlertDialog(
                     onDismissRequest = viewModel::dismissMergeDialog,
                     containerColor = PaperSnapColors.CardWhite,
@@ -1727,19 +1567,31 @@ private fun PaperSnapApp(
                             OutlinedTextField(value = mergeTitle, onValueChange = { mergeTitle = it }, singleLine = true, label = { Text("New merged title") }, colors = textFieldColors(), modifier = Modifier.fillMaxWidth())
                             mergeCandidates.forEach { doc ->
                                 val checked = doc.id in pickedIds
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().clickable { if (checked) pickedIds.remove(doc.id) else pickedIds.add(doc.id) }.padding(vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Checkbox(checked = checked, onCheckedChange = { if (it) pickedIds.add(doc.id) else pickedIds.remove(doc.id) })
-                                    Text("${doc.title} (${doc.pageCount}p)", fontSize = 13.sp, color = PaperSnapColors.InkPrimary)
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().clickable { if (checked) pickedIds.remove(doc.id) else pickedIds.add(doc.id) }.padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(checked = checked, onCheckedChange = { if (it) pickedIds.add(doc.id) else pickedIds.remove(doc.id) })
+                                        Text("${doc.title} (${doc.pageCount}p)", fontSize = 13.sp, color = PaperSnapColors.InkPrimary)
+                                    }
+                                    if (checked && doc.pageCount > 1) {
+                                        OutlinedTextField(
+                                            value = rangeDrafts[doc.id].orEmpty(),
+                                            onValueChange = { rangeDrafts[doc.id] = it.take(30) },
+                                            singleLine = true,
+                                            label = { Text("Pages (blank = all, e.g. 1-2, 4)", fontSize = 10.5.sp) },
+                                            colors = textFieldColors(),
+                                            modifier = Modifier.fillMaxWidth().padding(start = 40.dp, bottom = 4.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
                     },
                     dismissButton = { TextButton(onClick = viewModel::dismissMergeDialog) { Text("Cancel", color = PaperSnapColors.InkPrimary) } },
                     confirmButton = {
-                        Button(enabled = pickedIds.size >= 2, onClick = { viewModel.mergeDocuments(pickedIds.toList(), mergeTitle) }, colors = ButtonDefaults.buttonColors(containerColor = PaperSnapColors.BrandGreen)) {
+                        Button(enabled = pickedIds.size >= 2, onClick = { viewModel.mergeDocuments(pickedIds.toList(), mergeTitle, rangeDrafts.toMap()) }, colors = ButtonDefaults.buttonColors(containerColor = PaperSnapColors.BrandGreen)) {
                             Text("Merge (${pickedIds.size})", color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     }
@@ -1933,6 +1785,7 @@ private fun PaperSnapApp(
                 initialAutoCapture = state.appSettings.autoCaptureEnabled,
                 volumeShutterEnabled = state.appSettings.volumeShutterEnabled,
                 volumeShutterSignal = volumeShutterSignal,
+                cropSensitivity = state.appSettings.cropSensitivity,
                 scanMode = state.cameraScanMode,
                 onPhotoCaptured = { file -> viewModel.onCameraCaptured(file, keepCameraOpen = true) },
                 onPhotoCapturedWithMode = { file, mode -> viewModel.onCameraCapturedWithMode(file, mode, keepCameraOpen = true) },
@@ -1963,6 +1816,9 @@ private fun PaperSnapApp(
                 onSaveUploadedSignature = viewModel::saveUploadedSignature,
                 onClearPendingSignatureBitmap = viewModel::clearPendingSignatureBitmap,
                 onDeleteSignature = viewModel::deleteSavedSignature,
+                onRemoveItemBackground = viewModel::recleanSignatureBackground,
+                onSaveFormTemplate = viewModel::saveFormTemplate,
+                onDeleteFormTemplate = viewModel::deleteFormTemplate,
                 onSaveSignature = viewModel::saveNewSignature,
                 onApply = viewModel::applyMarkupAnnotations,
                 onDismiss = viewModel::dismissMarkupDialog
@@ -2210,9 +2066,61 @@ private fun PaperSnapApp(
                     initialIndex = initialIdx,
                     signatures = state.signaturesMap,
                     repository = viewModel.repository,
+                    ocrLineBoxesByPage = viewModel.ocrLineBoxesSnapshot(),
                     onDismiss = viewModel::dismissDocumentViewer
                 )
             }
+        }
+
+        // Side-by-side visual document/page comparator
+        if (state.showComparePagesDialog && state.pages.size >= 2) {
+            val initIdx = state.pages.indexOfFirst { it.id == state.selectedPageId }.coerceAtLeast(0)
+            Dialog(
+                onDismissRequest = viewModel::dismissComparePagesDialog,
+                properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+            ) {
+                PageCompareDialog(
+                    pages = state.pages,
+                    initialLeftIndex = initIdx,
+                    signatures = state.signaturesMap,
+                    repository = viewModel.repository,
+                    onDismiss = viewModel::dismissComparePagesDialog
+                )
+            }
+        }
+
+        // Auto-split document by blank divider pages or PDF bookmarks
+        if (state.showSplitDocDialog && state.pages.size >= 2) {
+            val bmChunks = com.papersnap.studio.core.PdfSplitPlanner.planByBookmarks(state.activeDocument?.title.orEmpty(), state.pages).size
+            SplitDocumentDialog(
+                pageCount = state.pages.size,
+                bookmarkChunkCount = bmChunks,
+                onSplitByBlankPages = viewModel::splitActiveDocByBlankPages,
+                onSplitByBookmarks = viewModel::splitActiveDocByBookmarks,
+                onDismiss = viewModel::dismissSplitDocDialog
+            )
+        }
+
+        // Offline Wi-Fi LAN Transfer QR server dialog
+        state.lanTransferTarget?.let { (path, fname) ->
+            LanTransferDialog(
+                filePath = path,
+                fileName = fname,
+                onCopied = { viewModel.showToast("Copied Wi-Fi link") },
+                onDismiss = viewModel::dismissLanTransfer
+            )
+        }
+
+        // Local page version history / snapshot restore dialog
+        if (state.showVersionHistoryDialog && state.selectedPage != null) {
+            val targetPage = state.selectedPage!!
+            PageVersionHistoryDialog(
+                pageName = targetPage.name,
+                snapshots = state.pageSnapshots.filter { it.pageId == targetPage.id },
+                onSaveSnapshotNow = viewModel::saveCurrentPageSnapshot,
+                onRestoreSnapshot = viewModel::restoreSnapshotOnSelected,
+                onDismiss = viewModel::dismissVersionHistoryDialog
+            )
         }
 
         // Non-destructive page margin trimmer
@@ -2241,6 +2149,8 @@ private fun PaperSnapApp(
             ExpiryChecklistDialog(
                 documents = state.documents,
                 onToggleRenewed = viewModel::toggleDocumentRenewed,
+                onSnooze = viewModel::snoozeDocumentExpiry,
+                onToggleRepeatYearly = viewModel::toggleDocumentRepeatYearly,
                 onExportIcs = viewModel::exportExpiryCalendarIcs,
                 onDismiss = viewModel::dismissExpiryChecklistDialog
             )
@@ -2405,6 +2315,8 @@ private fun PaperSnapApp(
                 logText = state.qrLogText,
                 entryCount = state.qrLogCount,
                 onSaveToDevice = viewModel::saveQrLogToDevice,
+                onExportCsv = viewModel::exportQrInventoryCsv,
+                onExportXlsx = viewModel::exportQrInventoryXlsx,
                 onShare = viewModel::shareQrLogFile,
                 onCopyAll = { viewModel.showToast("Copied all saved QR details") },
                 onClear = viewModel::clearQrLog,
@@ -2532,6 +2444,277 @@ private fun FolderPickerRow(
             if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = PaperSnapColors.BrandGreen, modifier = Modifier.size(16.dp))
         }
     }
+}
+
+
+@Composable
+private fun PaperSnapWideWorkspace(
+    state: com.papersnap.studio.ui.PaperSnapUiState,
+    viewModel: PaperSnapViewModel,
+    innerPadding: androidx.compose.foundation.layout.PaddingValues,
+    onLaunchCamera: (createNewDoc: Boolean) -> Unit,
+    onLaunchIdCardCamera: () -> Unit,
+    onLaunchQrCamera: () -> Unit,
+    onPickPhotos: (createNewDoc: Boolean) -> Unit,
+    onPinDocToHome: (SavedDocument) -> Unit,
+    onImportPdf: () -> Unit,
+    onMergePdfFiles: () -> Unit,
+    onExtractPdfPages: () -> Unit,
+    onCompressPdf: () -> Unit,
+    onRequestVoiceMemoRecord: () -> Unit,
+    onImportProject: () -> Unit,
+    onSaveProject: () -> Unit,
+    onSharePdfPath: (absolutePath: String, fileName: String) -> Unit,
+    onOpenPdf: () -> Unit,
+    onSavePdfCopy: () -> Unit,
+    onRequestEncryptedBackup: () -> Unit,
+    onRequestRestoreBackup: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .imePadding()
+                            .padding(horizontal = 20.dp, vertical = 14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(bottom = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (state.activeTab == StudioTab.DOCS) {
+                                WideModeChip("${strings.tabDocs} (${state.liveDocumentsCount})", true) {}
+                            } else {
+                                IconButton(
+                                    onClick = { viewModel.setTab(StudioTab.DOCS) },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = "Back to Docs",
+                                        tint = PaperSnapColors.InkPrimary
+                                    )
+                                }
+                                WideModeChip(state.activeDocument?.title ?: "Active workspace", true) {}
+                            }
+                        }
+
+                        if (state.activeTab == StudioTab.DOCS) {
+                            Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                                DocsScreen(
+                                    state = state,
+                                    repository = viewModel.repository,
+                                    gridColumns = 4,
+                                    onSearchChange = viewModel::updateSearchQuery,
+                                    onSortChange = viewModel::updateSortOrder,
+                                    onFilterChange = viewModel::selectLibraryFilterWithVaultGuard,
+                                    onCreateFolder = viewModel::openCreateFolderDialog,
+                                    onToggleViewMode = viewModel::toggleDocsViewMode,
+                                    onScanNewDoc = { onLaunchCamera(true) },
+                                    onScanIdCard = onLaunchIdCardCamera,
+                                    onScanQr = onLaunchQrCamera,
+                                    onOpenQrLog = viewModel::openQrLogDialog,
+                                    onImportPhotosNewDoc = { onPickPhotos(true) },
+                                    onImportPdf = onImportPdf,
+                                    onMergePdfFiles = onMergePdfFiles,
+                                    onExtractPdfPages = onExtractPdfPages,
+                                    onImportProject = onImportProject,
+                                    onMergeDocs = viewModel::openMergeDialog,
+                                    onCreateSampleDoc = { viewModel.addSamplePage(createNewDoc = true) },
+                                    onOpenDocument = { viewModel.openDocument(it.id, StudioTab.PAGES) },
+                                    onExportDocument = { viewModel.openDocument(it.id, StudioTab.EXPORT) },
+                                    onShareDocumentPdf = viewModel::shareDocumentPdf,
+                                    onToggleFavorite = { viewModel.toggleFavorite(it.id) },
+                                    onTogglePin = { viewModel.togglePinDocument(it.id) },
+                                    onToggleVaultLock = { viewModel.toggleVaultLock(it.id) },
+                                    onManageTags = viewModel::openTagsDialog,
+                                    onSetExpiry = viewModel::openExpiryDialog,
+                                    onPinDocToHome = onPinDocToHome,
+                                    onTriggerBackup = { onRequestEncryptedBackup() },
+                                    onMoveToFolder = viewModel::requestMoveToFolder,
+                                    onRenameDocument = viewModel::requestRenameDocument,
+                                    onDeleteDocument = {
+                                        if (it.isTrashed) viewModel.requestDeleteDocument(it) else viewModel.moveDocumentToTrash(it.id)
+                                    },
+                                    onRestoreDocument = { viewModel.restoreDocument(it.id) },
+                                    onEmptyTrash = viewModel::requestEmptyTrash,
+                                    onBulkMoveToFolder = viewModel::requestBulkMoveToFolder,
+                                    onBulkMerge = viewModel::openMergeDialogWithSelection,
+                                    onBulkAddTag = viewModel::bulkAddTagToDocs,
+                                    onBulkOcr = viewModel::bulkRunOcrOnDocs,
+                                    onSelectScanProfile = viewModel::updateActiveScanProfile,
+                                    onSelectQuickScanFolder = viewModel::updateQuickScanFolder,
+                                    onBulkToggleVaultLock = viewModel::bulkToggleVaultLock,
+                                    onBulkTrash = viewModel::bulkTrashDocuments,
+                                    onBulkRestore = viewModel::bulkRestoreDocuments,
+                                    onBulkDeleteForever = viewModel::bulkDeleteDocumentsForever,
+                                    onCompressPdf = onCompressPdf,
+                                    onOpenQrGenerator = viewModel::openQrGeneratorDialog,
+                                    onOpenExpenseDashboard = viewModel::openExpenseDashboardDialog,
+                                    onOpenDiffDialog = viewModel::openDiffDialog,
+                                    onOpenCollageDialog = viewModel::openCollageDialog,
+                                    onOpenExpiryChecklist = viewModel::openExpiryChecklistDialog,
+                                    onBulkWatermark = viewModel::openBatchWatermarkDialog,
+                                    onManageFolders = viewModel::openManageFoldersDialog,
+                                    onEditFolder = viewModel::openEditFolderDialog
+                                )
+                                Spacer(modifier = Modifier.height(24.dp))
+                            }
+                        } else {
+                            Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                Column(modifier = Modifier.weight(1.45f).verticalScroll(rememberScrollState())) {
+                                    PagesScreen(
+                                        state = state,
+                                        repository = viewModel.repository,
+                                        gridColumns = 3,
+                                        onBackToDocs = { viewModel.setTab(StudioTab.DOCS) },
+                                        onRenameActiveDoc = { state.activeDocument?.let(viewModel::requestRenameDocument) },
+                                        onOpenCamera = { onLaunchCamera(false) },
+                                        onAddPhotos = { onPickPhotos(false) },
+                                        onImportProject = onImportProject,
+                                        onTrySample = { viewModel.addSamplePage(createNewDoc = false) },
+                                        onSplitRange = viewModel::openSplitRangeDialog,
+                                        onDismissNotice = viewModel::dismissNotice,
+                                        onSelectPage = { viewModel.selectPage(it, navigateToEdit = false) },
+                                        onEditPage = { viewModel.selectPage(it, navigateToEdit = false) },
+                                        onDuplicatePage = viewModel::duplicatePage,
+                                        onMovePageToDoc = viewModel::requestMovePageToDoc,
+                                        onMovePage = viewModel::movePage,
+                                        onDeletePage = viewModel::deletePage,
+                                        onBulkExportSelected = viewModel::exportOnlySelectedPages,
+                                        onBulkShareSelected = viewModel::shareSelectedPagesAsPdf,
+                                        onBulkSplitSelected = viewModel::bulkSplitPagesToNewDoc,
+                                        onBulkMoveSelectedToDoc = viewModel::requestBulkMovePagesToDoc,
+                                        onBulkDeleteSelected = viewModel::bulkDeletePages,
+                                        onSaveProject = onSaveProject,
+                                        onClearAll = viewModel::requestClearAll,
+                                        onRemoveDuplicatePages = viewModel::removeDuplicatePagesInActiveDoc,
+                                        onToggleRecordVoiceMemo = onRequestVoiceMemoRecord,
+                                        onTogglePlayVoiceMemo = viewModel::togglePlayVoiceMemo,
+                                        onDeleteVoiceMemo = viewModel::deleteVoiceMemo,
+                                        onOpenCollageDialog = viewModel::openCollageDialog,
+                                        onOpenDiffDialog = viewModel::openDiffDialog,
+                                        onOpenExpenseDashboard = viewModel::openExpenseDashboardDialog,
+                                        onOpenReorderDialog = viewModel::openReorderDialog,
+                                        onOpenReader = viewModel::openDocumentViewer,
+                                        onOpenMarginTrim = viewModel::openMarginTrimDialog
+                                    )
+                                    Spacer(modifier = Modifier.height(24.dp))
+                                }
+                                Column(
+                                    modifier = Modifier.weight(0.95f).verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    EditScreen(
+                                        state = state,
+                                        repository = viewModel.repository,
+                                        showLargePreview = true,
+                                        pinPreview = false,
+                                        onSelectAdjacent = viewModel::selectAdjacentPage,
+                                        onNameChange = viewModel::updatePageName,
+                                        onFilterChange = viewModel::updateFilter,
+                                        onContrastChange = viewModel::updateContrast,
+                                        onBrightnessChange = viewModel::updateBrightness,
+                                        onSaturationChange = viewModel::updateSaturation,
+                                        onSharpnessChange = viewModel::updateSharpness,
+                                        onAntiGlareChange = viewModel::updateAntiGlare,
+                                        onBwThresholdChange = viewModel::updateBwThreshold,
+                                        onSliderCommit = viewModel::commitEditCheckpoint,
+                                        onApplyFilterToAll = viewModel::applyEnhancementToAllPages,
+                                        onUndoEdit = viewModel::undoSelectedPageEdit,
+                                        onRedoEdit = viewModel::redoSelectedPageEdit,
+                                        onRotate = viewModel::rotateSelectedPage,
+                                        onCrop = { viewModel.openCropModal(autoDetect = false) },
+                                        onDetectCorners = { viewModel.openCropModal(autoDetect = true) },
+                                        onOpenMarkup = viewModel::openMarkupDialog,
+                                        onAutoMaskPrivacy = viewModel::autoMaskPrivacyOnSelected,
+                                        onSplitBook = viewModel::splitSelectedPageAsBook,
+                                        onRevertCrop = viewModel::revertSelectedPageCrop,
+                                        onOcrLanguageChange = viewModel::updateOcrLanguage,
+                                        onRunOcr = viewModel::runOcrOnSelected,
+                                        onRunOcrAll = viewModel::runOcrOnAllPages,
+                                        onApplySuggestedTitle = viewModel::applySuggestedDocTitle,
+                                        onExportThisPage = {
+                                            state.selectedPage?.let { viewModel.exportOnlySelectedPages(setOf(it.id)) }
+                                        },
+                                        onToggleReadAloud = viewModel::toggleReadAloud,
+                                        onExtractReceipt = viewModel::extractReceiptFromSelected,
+                                        onTextChange = viewModel::updatePageText,
+                                        onCopyText = { viewModel.showToast("Text copied to clipboard") },
+                                        onBookmarkTitleChange = viewModel::updatePageBookmarkTitle,
+                                        onRemoveFingers = viewModel::removeFingersOnSelected,
+                                        onDewarpBook = viewModel::dewarpSelectedBookPage,
+                                        onOpenPassportSheet = viewModel::openPassportDialog,
+                                        onOpenBusinessCard = viewModel::openBusinessCardDialog,
+                                        onOpenReader = viewModel::openDocumentViewer,
+                                        onOpenMarginTrim = viewModel::openMarginTrimDialog,
+                                        onCleanOcrText = viewModel::cleanSelectedPageOcrText,
+                                        onResetToDefault = viewModel::resetSelectedPageToDefault,
+                                        onToggleHandwritingOcr = viewModel::toggleOcrHandwritingMode,
+                                        onAutoWhiteBalanceChange = viewModel::updateAutoWhiteBalance,
+                                        onOpenComparePages = viewModel::openComparePagesDialog,
+                                        onOpenSplitDoc = viewModel::openSplitDocDialog,
+                                        onSelectPageIndex = viewModel::selectPageByIndex,
+                                        onAutoDeskew = viewModel::deskewSelectedPage,
+                                        onOpenVersionHistory = viewModel::openVersionHistoryDialog
+                                    )
+                                    ExportScreen(
+                                        state = state,
+                                        repository = viewModel.repository,
+                                        savedSignatures = state.savedSignatures,
+                                        onToggleExportPage = viewModel::toggleExportPageSelection,
+                                        onSelectAllExportPages = viewModel::setExportAllPages,
+                                        onClearExportPageSelection = viewModel::setExportNoPages,
+                                        onApplyPreset = viewModel::applyExportPreset,
+                                        onOpenExportSheet = viewModel::openExportSheet,
+                                        onFileNameChange = viewModel::updatePdfFileName,
+                                        onPaperSizeChange = viewModel::updatePaperSize,
+                                        onOrientationChange = viewModel::updateOrientation,
+                                        onQualityChange = viewModel::updatePdfQuality,
+                                        onMarginChange = viewModel::updateMargin,
+                                        onPagesPerSheetChange = viewModel::updatePagesPerSheet,
+                                        onTargetMaxKbChange = viewModel::updateTargetMaxSizeKb,
+                                        onWatermarkTextChange = viewModel::updateWatermarkText,
+                                        onWatermarkSignatureChange = viewModel::updateWatermarkSignatureId,
+                                        onWatermarkPositionChange = viewModel::updateWatermarkPosition,
+                                        onWatermarkOpacityChange = viewModel::updateWatermarkOpacity,
+                                        onWatermarkAngleChange = viewModel::updateWatermarkAngleDeg,
+                                        onAddBookmarksChange = viewModel::updateAddBookmarks,
+                                        onDarkReadingModeChange = viewModel::updateDarkReadingMode,
+                                        onBookletModeChange = viewModel::updateBookletMode,
+                                        onHeaderChange = viewModel::updateHeaderText,
+                                        onFooterChange = viewModel::updateFooterText,
+                                        onDateStampChange = viewModel::updateAddDateStamp,
+                                        onPageNumbersChange = viewModel::updateAddPageNumbers,
+                                        onTextLayerChange = viewModel::updateAddTextLayer,
+                                        onExportPdf = viewModel::exportPdf,
+                                        onExportImages = viewModel::exportImagesAndShare,
+                                        onExportLongImage = viewModel::exportLongImageAndShare,
+                                        onExportDocx = viewModel::exportDocxAndShare,
+                                        onExportXlsx = viewModel::exportXlsxAndShare,
+                                        onExportReceiptCsv = viewModel::exportReceiptsCsvAndShare,
+                                        onExportTableCsv = viewModel::exportStructuredTableCsvAndShare,
+                                        onExportText = viewModel::exportTxtOrMd,
+                                        onPrint = viewModel::printCurrentDocument,
+                                        onSharePdf = { state.lastExport?.let { onSharePdfPath(it.absolutePath, it.fileName) } },
+                                        onOpenPdf = onOpenPdf,
+                                        onSavePdfCopy = onSavePdfCopy,
+                                        onOpenOrBuildPdf = { viewModel.exportAndPerformPdfAction("open") },
+                                        onSaveOrBuildPdf = { viewModel.exportAndPerformPdfAction("save") },
+                                        onShareOrBuildPdf = { viewModel.exportAndPerformPdfAction("share") },
+                                        onLanTransferPdf = viewModel::prepareLanTransferForActivePdf,
+                                        onExportZipBundle = viewModel::exportZipBundleAndShare,
+                                        onSaveProject = onSaveProject,
+                                        onImportProject = onImportProject,
+                                        onRequestEncryptedBackup = { onRequestEncryptedBackup() },
+                                        onRequestRestoreBackup = { onRequestRestoreBackup() }
+                                    )
+                                    Spacer(modifier = Modifier.height(24.dp))
+                                }
+                            }
+                        }
+                    }
 }
 
 @Composable

@@ -33,6 +33,8 @@ import com.papersnap.studio.ui.theme.PaperSnapColors
 fun ExpiryChecklistDialog(
     documents: List<SavedDocument>,
     onToggleRenewed: (String, Boolean) -> Unit,
+    onSnooze: (String, Int) -> Unit = { _, _ -> },
+    onToggleRepeatYearly: (String, Boolean) -> Unit = { _, _ -> },
     onExportIcs: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -50,9 +52,9 @@ fun ExpiryChecklistDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 360.dp)
+                    .heightIn(max = 380.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (expiringDocs.isEmpty()) {
                     Text(
@@ -64,27 +66,53 @@ fun ExpiryChecklistDialog(
                     expiringDocs.forEach { doc ->
                         val renewed = doc.renewedAtMillis != null
                         val dateLabel = doc.expiryDateMillis?.let { ExpiryReminderHelper.formatDate(it) }.orEmpty()
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(
-                                checked = renewed,
-                                onCheckedChange = { onToggleRenewed(doc.id, it) }
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = doc.title,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (renewed) PaperSnapColors.InkMuted else PaperSnapColors.InkPrimary,
-                                    textDecoration = if (renewed) TextDecoration.LineThrough else TextDecoration.None
+                        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = renewed,
+                                    onCheckedChange = { onToggleRenewed(doc.id, it) }
                                 )
-                                Text(
-                                    text = if (renewed) "Renewed · $dateLabel" else "Expires: $dateLabel",
-                                    fontSize = 11.sp,
-                                    color = if (renewed) PaperSnapColors.BrandGreen else PaperSnapColors.InkMuted
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = doc.title,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (renewed) PaperSnapColors.InkMuted else PaperSnapColors.InkPrimary,
+                                        textDecoration = if (renewed) TextDecoration.LineThrough else TextDecoration.None
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append(if (renewed) "Renewed · $dateLabel" else "Expires: $dateLabel")
+                                            if (doc.repeatYearly) append(" · Yearly")
+                                        },
+                                        fontSize = 11.sp,
+                                        color = if (renewed) PaperSnapColors.BrandGreen else PaperSnapColors.InkMuted
+                                    )
+                                }
+                            }
+                            if (!renewed) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    TextButton(onClick = { onSnooze(doc.id, 1) }) {
+                                        Text("+1 Day", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                                    }
+                                    TextButton(onClick = { onSnooze(doc.id, 7) }) {
+                                        Text("+1 Week", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                                    }
+                                    TextButton(onClick = { onToggleRepeatYearly(doc.id, !doc.repeatYearly) }) {
+                                        Text(
+                                            if (doc.repeatYearly) "Yearly: ON" else "Repeat Yearly",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (doc.repeatYearly) PaperSnapColors.BrandGreen else PaperSnapColors.InkMuted
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

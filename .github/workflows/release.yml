@@ -116,23 +116,33 @@ jobs:
 
           ## Highlights in ${TAG}
 
-          - **Folder Management (Edit, Recolor, Safe Delete):**
-            - New **Manage** button next to \`+ Folder\` plus **long-press on any folder chip** (\`Bills\`, \`IDs\`, \`Notes\`, \`Receipts\`, or custom folders) to rename, recolor, or delete
-            - Duplicate-name protection & safe delete (all docs stay safe under \`All (No folder)\`)
-          - **Sign & Mark Upgrades:**
-            - Live auto-sized multi-line text rendering right inside stamp & text boxes
-            - Always-visible Quick bar with **Cross (\`✗\`)**, **Tick (\`✓\`)**, **Date**, and **\`+ Text Box\`** (\`Place on page\` / \`Use for drag\`)
-          - **Edit Studio Undo/Redo & Long-Press Hints:**
-            - Step-by-step **Undo / Redo** (up to **40 steps**) across filters, sliders (1 step per drag), text edits, rotation, OCR clean, crop, and markup
-            - **Long-press detail hints** on every Edit filter, tool, Undo/Redo, and Markup Studio tool/quick button
-          - **Open PDF Everywhere:**
-            - **\`Open PDF\`** option right inside **Passport Photo Sheet** alongside \`Create PDF\`
-            - **\`Open\`** added alongside \`Export / Save / Print\` on Export screen + dedicated **PDF Quick Actions** card (\`Open PDF\`, \`Save PDF\`, \`Share PDF\`)
-          - **Separate Vault Lock & App Lock Modes:**
-            - **App Lock (Whole App):** 4–6 digit PIN, custom alphanumeric Password, Fingerprint/Face Biometric, or Android Phone Lock
-            - **Separate Secret ID Vault Lock:** Independent PIN, custom Password, Fingerprint/Face, or Phone Lock (works even when App Lock is off)
-          - **Persistent Release Signing:** Signed with the persistent PaperSnap Studio release keystore (\`CN=PaperSnap Studio, O=Raman Mehta\`, **v2 + v3** schemes), verified via \`apksigner\` and \`zipalign -c -P 16 4\` in CI so \`${TAG}\` installs cleanly in-place over \`v1.1.1\` / \`v1.2.0\` / \`v1.3.0\`.
-          - **Build Verification:** \`testFullDebugUnitTest\` + \`testLiteDebugUnitTest\` (**97 / 97** tests across **12 suites** each) + \`assembleLiteRelease\` + \`assembleFullRelease\`.
+          - **Edit Studio Upgrades:**
+            - **Default Reset** button (undoable) + **Horizontal Swipe** page navigation + **Mini Thumbnail Jump Strip** (1-tap jump across multi-page docs)
+            - **Auto White-Balance** (fixes yellow tube-light/warm-cool casts) & **Auto Deskew (±12°)** with automatic snapshot backup
+            - **Local Version History** (up to 3 pre-edit snapshots per page, manual or automatic before deskew/edits)
+          - **Markup, Sign, Stamp & Redact Studio:**
+            - **Move Tool** (tap to select, drag to reposition, \`Size − / +\`, \`No BG / Box BG\`, \`Remove BG\` re-clean on uploaded sigs/logos, \`Delete\`) with 40-step snapshot Undo/Redo
+            - **Custom RGB Color Picker** (Hex + R/G/B sliders + presets) across Markup ink/eraser, Signatures, and Create/Edit Folder
+            - **Custom Rubber Stamp / Seal Builder** (\`Circle Seal\`, \`Square Box\`, \`Double Border\`, curved text, RGB color, optional date)
+            - **One-Tap Form Fill Templates** (\`Save Pack\` reusable text/sign/stamp packs)
+          - **OCR, Reader & Compare:**
+            - **\`Handwriting+\` Offline OCR** (shadow/lighting cleanup, stroke contrast boost, dual-pass scoring + \`OcrTextCleaner\`)
+            - **Persistent OCR Search Highlight Overlay** in Reader Mode (yellow boxes saved to disk across app restarts)
+            - **Side-by-Side Visual Compare / Diff** (synchronized pinch/zoom + \`% Match / % Changed\` + red diff heatmap)
+          - **Export, Presets, Transfer & PDF Smarts:**
+            - **11 Export Quick Presets** (\`Balanced\`, \`Govt 200KB\`, \`Exam 100KB\`, \`KYC 500KB\`, \`Email 1MB\`, \`WhatsApp\`, \`Study Notes\`, \`Archive HQ\`, \`Booklet A4\`, \`Night PDF\`, \`Print HD\`)
+            - **Live Watermark Preview** & **Live PDF Size Estimator**
+            - **Vector PDF Stamps & Drawn Signatures** (crisp ASCII stamps & smooth strokes rendered directly as PDF vectors)
+            - **Offline Wi-Fi LAN Transfer** (zero-internet local QR download link) & **ZIP Bundle Export** (\`PDF + OCR TXT + Images\`)
+            - **Auto-Split Document** (by blank divider pages or PDF bookmarks) & **Per-File Page Range Merge** (\`1-2, 4\`)
+          - **Security, Productivity & System Integration:**
+            - **App Lock Auto-Timeout** (\`Immediately\`, \`1 min\`, \`5 min\`, \`15 min\`) & **\`FLAG_SECURE\` Screen Privacy Toggle**
+            - **Expiry Reminder Snooze (\`+1d / +1w\`) & Yearly Repeat**
+            - **Batch QR Inventory Export (\`CSV / XLSX\`)** with duplicate quantity grouping
+            - **Folder-Specific Auto Naming Rules** (\`{category}_{date}_{title}\`) & **Live Camera Auto-Crop Sensitivity Sync (0–100%)**
+            - **Android Quick Settings Tile (\`Quick Scan\`)**
+          - **Persistent Release Signing:** Signed with the persistent PaperSnap Studio release keystore (\`CN=PaperSnap Studio, O=Raman Mehta\`, **v2 + v3** schemes), verified via \`apksigner\` and \`zipalign -c -P 16 4\` in CI so \`${TAG}\` installs cleanly in-place over prior signed releases.
+          - **Build Verification:** \`testFullDebugUnitTest\` + \`testLiteDebugUnitTest\` (**115 / 115** tests across **15 suites** each) + \`assembleLiteRelease\` + \`assembleFullRelease\`.
 
           ---
           Made by **Raman Mehta** · \`mehta.raman1991@gmail.com\`

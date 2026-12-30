@@ -681,7 +681,17 @@ private fun EditSignatureDetailsDialog(
     var nameDraft by remember(sig.id) { mutableStateOf(sig.name) }
     var detailsDraft by remember(sig.id) { mutableStateOf(sig.details) }
     var colorDraft by remember(sig.id) { mutableLongStateOf(sig.colorArgb) }
+    var showRgbPicker by remember(sig.id) { mutableStateOf(false) }
     val vectorColors = listOf(0xFF0F2C59L, 0xFF111827L, 0xFF146B57L, 0xFFB42318L)
+
+    if (showRgbPicker) {
+        RgbColorPickerDialog(
+            title = "Signature RGB Color",
+            initialColorArgb = colorDraft,
+            onConfirm = { picked -> colorDraft = picked; showRgbPicker = false },
+            onDismiss = { showRgbPicker = false }
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -717,7 +727,7 @@ private fun EditSignatureDetailsDialog(
                     shape = RoundedCornerShape(10.dp)
                 )
                 if (sig.imageFileName == null) {
-                    Text("Ink color", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
+                    Text("Ink color (presets or RGB)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         vectorColors.forEach { hex ->
                             Box(
@@ -738,6 +748,10 @@ private fun EditSignatureDetailsDialog(
                                 }
                             }
                         }
+                        RgbSwatchButton(
+                            selectedColorArgb = colorDraft,
+                            onClick = { showRgbPicker = true }
+                        )
                     }
                 }
             }
@@ -1000,7 +1014,20 @@ internal fun SignatureDrawDialog(
         mutableLongStateOf(if (defaultColor == 0xFFEAB308L) 0xFF0F2C59L else defaultColor)
     }
     val path = remember { Path() }
+    var showRgbPicker by remember { mutableStateOf(false) }
     val drawColors = listOf(0xFF0F2C59L, 0xFF111827L, 0xFF146B57L, 0xFFB42318L)
+
+    if (showRgbPicker) {
+        RgbColorPickerDialog(
+            title = "Signature Ink Color (RGB)",
+            initialColorArgb = sigColor,
+            onConfirm = { picked ->
+                sigColor = picked
+                showRgbPicker = false
+            },
+            onDismiss = { showRgbPicker = false }
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1074,6 +1101,10 @@ internal fun SignatureDrawDialog(
                             }
                         }
                     }
+                    RgbSwatchButton(
+                        selectedColorArgb = sigColor,
+                        onClick = { showRgbPicker = true }
+                    )
                 }
                 OutlinedTextField(
                     value = nameDraft,

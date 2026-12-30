@@ -219,6 +219,11 @@ data class PaperSnapUiState(
     val showExpenseDashboardDialog: Boolean = false,
     val showReorderDialog: Boolean = false,
     val showDocumentViewer: Boolean = false,
+    val showComparePagesDialog: Boolean = false,
+    val showSplitDocDialog: Boolean = false,
+    val showVersionHistoryDialog: Boolean = false,
+    val pageSnapshots: List<com.papersnap.studio.core.PageSnapshotInfo> = emptyList(),
+    val lanTransferTarget: Pair<String, String>? = null,
     val showMarginTrimDialog: Boolean = false,
     val batchWatermarkTargetIds: Set<String>? = null,
     val showExpiryChecklistDialog: Boolean = false,
@@ -371,6 +376,9 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         }
         nextPageId = activeDoc?.nextPageId ?: 1L
         val lockedOnBoot = settings.isSecurityLockActive()
+        val persistedOcr = repository.loadPersistedOcrBoxes()
+        if (persistedOcr.isNotEmpty()) ocrLineBoxesByPage.putAll(persistedOcr)
+        val loadedSnaps = repository.loadPageSnapshots()
         val hasAutoPw = AutoBackupKeystore.hasPassword(getApplication())
         _uiState.update {
             it.copy(
@@ -386,6 +394,7 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
                 pdfSettings = activeDoc?.pdfSettings ?: PdfExportSettings(),
                 lastExport = activeDoc?.toExportResultOrNull(),
                 qrLogText = savedQrLog,
+                pageSnapshots = loadedSnaps,
                 hasAutoBackupPassword = hasAutoPw,
                 isAppUnlocked = !lockedOnBoot,
                 activeTab = if (shortcutId != null && activeDoc?.id == shortcutId) StudioTab.PAGES else StudioTab.DOCS,
@@ -501,8 +510,13 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         val categoryLabel = resolvedFolderId
             ?.let { fid -> snap.folders.firstOrNull { it.id == fid }?.name }
             ?: profile.shortLabel
+        val resolvedTemplate = DocumentNamingHelper.resolveTemplateForFolder(
+            folderId = resolvedFolderId,
+            folderTemplates = settings.folderNamingTemplates,
+            defaultTemplate = settings.namingTemplate
+        )
         val formattedFileName = DocumentNamingHelper.formatFileName(
-            template = settings.namingTemplate,
+            template = resolvedTemplate,
             title = title,
             category = categoryLabel,
             sequenceNumber = snap.documents.size + 1,
@@ -1966,6 +1980,7 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
     fun updateSaturation(saturation: Int) = updateSelected(checkpointKey = "saturation") { it.copy(saturation = saturation.coerceIn(0, 180)) }
     fun updateSharpness(sharpness: Int) = updateSelected(checkpointKey = "sharpness") { it.copy(sharpness = sharpness.coerceIn(0, 100)) }
     fun updateAntiGlare(enabled: Boolean) = updateSelected(recordHistory = true) { it.copy(antiGlare = enabled) }
+    fun updateAutoWhiteBalance(enabled: Boolean) = updateSelected(recordHistory = true) { it.copy(autoWhiteBalance = enabled) }
     fun updateBwThreshold(threshold: Int) = updateSelected(checkpointKey = "bw") { it.copy(bwThreshold = threshold.coerceIn(60, 220)) }
     fun rotateSelectedPage() = updateSelected(recordHistory = true) { it.copy(rot = (it.rot + 90) % 360) }
     fun updatePageText(text: String) = updateSelected(checkpointKey = "text") { it.copy(text = text) }
@@ -1974,7 +1989,31 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         updateAppSettings(_uiState.value.appSettings.copy(ocrLanguage = language))
     }
 
-    /** Applies the selected page's filter, contrast, brightness, saturation, sharpness, anti-glare & B&W threshold to every page. */
+    fun toggleOcrHandwritingMode() {
+        val next = !_uiState.value.appSettings.ocrHandwritingMode
+        updateAppSettings(_uiState.value.appSettings.copy(ocrHandwritingMode = next))
+        showToast(if (next) "Handwriting+ OCR enabled (offline)" else "Standard OCR enabled")
+    }
+
+    /** Resets the selected page's enhancement settings back to app defaults (supports Undo). */
+    fun resetSelectedPageToDefault() {
+        val defFilter = _uiState.value.appSettings.defaultFilter
+        updateSelected(recordHistory = true) { page ->
+            page.copy(
+                filter = defFilter,
+                contrast = 100,
+                bright = 100,
+                saturation = 100,
+                sharpness = 0,
+                antiGlare = false,
+                autoWhiteBalance = false,
+                bwThreshold = 140
+            )
+        }
+        showToast("Page reset to default (${defFilter.label})")
+    }
+
+    /** Applies the selected page's filter, contrast, brightness, saturation, sharpness, anti-glare, AWB & B&W threshold to every page. */
     fun applyEnhancementToAllPages() {
         val src = _uiState.value.selectedPage ?: return
         _uiState.update { state ->
@@ -1986,6 +2025,7 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
                     saturation = src.saturation,
                     sharpness = src.sharpness,
                     antiGlare = src.antiGlare,
+                    autoWhiteBalance = src.autoWhiteBalance,
                     bwThreshold = src.bwThreshold
                 )
             }
@@ -2001,20 +2041,23 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         val page = _uiState.value.selectedPage ?: return
         if (_uiState.value.ocrBusy) return
         val lang = _uiState.value.appSettings.ocrLanguage
+        val handwriting = _uiState.value.appSettings.ocrHandwritingMode
         val sigMap = _uiState.value.signaturesMap
+        val modeTag = if (handwriting) " · Handwriting+" else ""
         viewModelScope.launch {
-            _uiState.update { it.copy(ocrBusy = true, ocrStatus = "Reading text offline (${lang.label})…") }
+            _uiState.update { it.copy(ocrBusy = true, ocrStatus = "Reading text offline (${lang.label}$modeTag)…") }
             runCatching {
                 val bitmap = repository.loadEnhancedBitmap(page, maxSide = 1800, signatures = sigMap)
                     ?: error("Could not load page image")
                 try {
-                    OcrEngine.recognizeWithBoxes(bitmap, language = lang)
+                    OcrEngine.recognizeWithBoxes(bitmap, language = lang, handwritingMode = handwriting)
                 } finally {
                     bitmap.recycle()
                 }
             }.onSuccess { result ->
                 val text = result.text
                 ocrLineBoxesByPage[page.id] = result.lines
+                persistOcrBoxesAsync()
                 val note = result.fallbackNote
                 var classifyHint = ""
                 val autoClassify = _uiState.value.appSettings.smartAutoClassify
@@ -2048,7 +2091,7 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     val statusMsg = when {
                         note != null -> note
-                        text.isNotBlank() -> "Text recognized offline (${lang.label})$classifyHint. Review before exporting."
+                        text.isNotBlank() -> "Text recognized offline (${lang.label}$modeTag)$classifyHint. Review before exporting."
                         else -> "No readable text detected."
                     }
                     synced.copy(
@@ -2076,29 +2119,32 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         if (snap.ocrBusy || snap.pages.isEmpty()) return
         val pagesSnapshot = snap.pages
         val lang = snap.appSettings.ocrLanguage
+        val handwriting = snap.appSettings.ocrHandwritingMode
         val sigMap = snap.signaturesMap
+        val modeTag = if (handwriting) " · Handwriting+" else ""
         viewModelScope.launch {
             _uiState.update {
-                it.copy(ocrBusy = true, ocrStatus = "Batch OCR 1 / ${pagesSnapshot.size} (${lang.label})…")
+                it.copy(ocrBusy = true, ocrStatus = "Batch OCR 1 / ${pagesSnapshot.size} (${lang.label}$modeTag)…")
             }
             val results = mutableMapOf<Long, String>()
             var fallbackNote: String? = null
             var readableCount = 0
             pagesSnapshot.forEachIndexed { idx, p ->
                 _uiState.update {
-                    it.copy(ocrStatus = "Batch OCR ${idx + 1} / ${pagesSnapshot.size} (${lang.label})…")
+                    it.copy(ocrStatus = "Batch OCR ${idx + 1} / ${pagesSnapshot.size} (${lang.label}$modeTag)…")
                 }
                 val res = runCatching {
                     val bitmap = repository.loadEnhancedBitmap(p, maxSide = 1600, signatures = sigMap)
                         ?: return@runCatching null
                     try {
-                        OcrEngine.recognizeWithBoxes(bitmap, language = lang)
+                        OcrEngine.recognizeWithBoxes(bitmap, language = lang, handwritingMode = handwriting)
                     } finally {
                         bitmap.recycle()
                     }
                 }.getOrNull()
                 if (res != null) {
                     ocrLineBoxesByPage[p.id] = res.lines
+                    persistOcrBoxesAsync()
                     if (res.fallbackNote != null) fallbackNote = res.fallbackNote
                     if (res.text.isNotBlank()) readableCount++
                     results[p.id] = res.text
@@ -2115,7 +2161,7 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
                     pages = updated,
                     ocrBusy = false,
                     ocrStatus = fallbackNote
-                        ?: "Batch OCR done: text found on $readableCount / ${pagesSnapshot.size} page(s) (${lang.label}).",
+                        ?: "Batch OCR done: text found on $readableCount / ${pagesSnapshot.size} page(s) (${lang.label}$modeTag).",
                     toastMessage = fallbackNote ?: "OCR completed ($readableCount/${pagesSnapshot.size} pages)"
                 ).withActiveSynced(touchTimestamp = true, clearExportedPdf = true)
             }
@@ -2143,7 +2189,12 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         val pixels = IntArray(targetW * targetH)
         small.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
         if (small !== bitmap) small.recycle()
-        val result = GeometryProcessor.detectDocumentQuad(pixels, targetW, targetH)
+        val result = GeometryProcessor.detectDocumentQuad(
+            pixels,
+            targetW,
+            targetH,
+            sensitivity = _uiState.value.appSettings.cropSensitivity
+        )
         val sx = w.toDouble() / targetW
         val sy = h.toDouble() / targetH
         val scaledQuad = result.quad.map {
@@ -2625,13 +2676,19 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun applyExportPreset(preset: ExportPreset) {
         _uiState.update { state ->
+            val cur = state.pdfSettings
             state.copy(
-                pdfSettings = state.pdfSettings.copy(
+                pdfSettings = cur.copy(
                     paperSize = preset.paperSize,
                     orientation = preset.orientation,
                     qualityPercent = preset.qualityPercent,
                     targetMaxSizeKb = preset.targetMaxSizeKb,
-                    margin = preset.margin
+                    margin = preset.margin,
+                    addBookmarks = preset.addBookmarks ?: cur.addBookmarks,
+                    addPageNumbers = preset.addPageNumbers ?: cur.addPageNumbers,
+                    addTextLayer = preset.addTextLayer ?: cur.addTextLayer,
+                    bookletMode = preset.bookletMode,
+                    darkReadingMode = preset.darkReadingMode
                 ),
                 lastExport = null,
                 exportStatus = "Preset applied: ${preset.label}"
@@ -3238,7 +3295,11 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
     }
     fun dismissMergeDialog() = _uiState.update { it.copy(showMergeDialog = false, preselectedMergeDocIds = emptySet()) }
 
-    fun mergeDocuments(docIds: List<String>, newTitle: String) {
+    fun mergeDocuments(
+        docIds: List<String>,
+        newTitle: String,
+        pageRangesByDocId: Map<String, String> = emptyMap()
+    ) {
         val snap = _uiState.value
         val selected = snap.documents.filter { it.id in docIds && !it.isTrashed }
         if (selected.size < 2) {
@@ -3250,7 +3311,14 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
             var idCursor = 1L
             val mergedPages = mutableListOf<DocumentPage>()
             for (doc in selected) {
-                for (p in doc.pages) {
+                val rangeSpec = pageRangesByDocId[doc.id].orEmpty().trim()
+                val targetPages = if (rangeSpec.isNotEmpty()) {
+                    val idxs = DocumentLibraryCodec.parsePageRangeIndices(rangeSpec, doc.pages.size)
+                    if (idxs.isNotEmpty()) idxs.map { doc.pages[it] } else doc.pages
+                } else {
+                    doc.pages
+                }
+                for (p in targetPages) {
                     mergedPages.add(repository.copyPageForDuplicateOrMove(p, idCursor++))
                 }
             }
@@ -3518,6 +3586,23 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         }
         _uiState.update { it.copy(savedSignatures = nextSigs, toastMessage = "Details updated") }
         viewModelScope.launch { repository.saveSignatures(nextSigs) }
+    }
+
+    fun recleanSignatureBackground(sig: SavedSignature) {
+        val fileName = sig.imageFileName ?: return
+        viewModelScope.launch {
+            val cleaned = repository.recleanSignatureImage(fileName, sensitivity = 66)
+            if (cleaned != null) {
+                _uiState.update { state ->
+                    state.copy(
+                        signatureBitmaps = state.signatureBitmaps + (sig.id to cleaned),
+                        toastMessage = "Background removed from \"${sig.name}\""
+                    )
+                }
+            } else {
+                showToast("Could not remove background")
+            }
+        }
     }
 
     fun setDefaultSignature(sig: SavedSignature) {
@@ -3980,8 +4065,13 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         val category = doc.folderId?.let { fid -> snap.folders.firstOrNull { it.id == fid }?.name }
             ?: snap.appSettings.activeScanProfile.shortLabel
         val combinedText = snap.pages.joinToString("\n") { it.text }
+        val resolvedTemplate = DocumentNamingHelper.resolveTemplateForFolder(
+            folderId = doc.folderId,
+            folderTemplates = snap.appSettings.folderNamingTemplates,
+            defaultTemplate = snap.appSettings.namingTemplate
+        )
         val formatted = DocumentNamingHelper.formatFileName(
-            template = snap.appSettings.namingTemplate,
+            template = resolvedTemplate,
             title = doc.title,
             category = category,
             ocrText = combinedText,
@@ -4035,6 +4125,7 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         val page = snap.selectedPage ?: return
         if (snap.ocrBusy) return
         val lang = snap.appSettings.ocrLanguage
+        val handwriting = snap.appSettings.ocrHandwritingMode
         val sigMap = snap.signaturesMap
         viewModelScope.launch {
             _uiState.update { it.copy(busyMessage = "Scanning for sensitive data…") }
@@ -4046,7 +4137,7 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
                     val bitmap = repository.loadEnhancedBitmap(page, maxSide = 1800, signatures = sigMap)
                         ?: error("Could not load page image")
                     val scan = try {
-                        OcrEngine.recognizeWithBoxes(bitmap, language = lang)
+                        OcrEngine.recognizeWithBoxes(bitmap, language = lang, handwritingMode = handwriting)
                     } finally {
                         bitmap.recycle()
                     }
@@ -4128,6 +4219,7 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         val targets = snap.documents.filter { it.id in docIds && !it.isTrashed }
         if (targets.isEmpty()) return
         val lang = snap.appSettings.ocrLanguage
+        val handwriting = snap.appSettings.ocrHandwritingMode
         val sigMap = snap.signaturesMap
         viewModelScope.launch {
             _uiState.update { it.copy(ocrBusy = true, busyMessage = "Batch OCR (0 / ${targets.size} docs)…") }
@@ -4140,7 +4232,7 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
                         val bmp = repository.loadEnhancedBitmap(p, maxSide = 1500, signatures = sigMap)
                             ?: return@runCatching null
                         try {
-                            OcrEngine.recognizeWithBoxes(bmp, language = lang)
+                            OcrEngine.recognizeWithBoxes(bmp, language = lang, handwritingMode = handwriting)
                         } finally {
                             bmp.recycle()
                         }
@@ -4762,20 +4854,401 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(showExpiryChecklistDialog = false) }
     }
 
-    fun toggleDocumentRenewed(docId: String, renewed: Boolean) {
+    private var appBackgroundedAtMillis: Long? = null
+
+    fun onAppBackgrounded() {
+        appBackgroundedAtMillis = System.currentTimeMillis()
+    }
+
+    fun onAppForegrounded() {
+        val st = _uiState.value
+        val bgAt = appBackgroundedAtMillis
+        appBackgroundedAtMillis = null
+        if (st.loaded && st.appSettings.isSecurityLockActive() && st.isAppUnlocked) {
+            if (SecurityLock.shouldLockOnResume(bgAt, System.currentTimeMillis(), st.appSettings.appLockTimeout)) {
+                _uiState.update { it.copy(isAppUnlocked = false) }
+            }
+        }
+    }
+
+    private fun persistOcrBoxesAsync() {
+        val snapshot = ocrLineBoxesByPage.toMap()
+        viewModelScope.launch { repository.savePersistedOcrBoxes(snapshot) }
+    }
+
+    fun selectPageByIndex(index: Int) {
+        val target = _uiState.value.pages.getOrNull(index) ?: return
+        selectPage(target.id)
+    }
+
+    fun updateFolderNamingTemplate(folderId: String, template: String) {
+        val cur = _uiState.value.appSettings
+        val nextMap = cur.folderNamingTemplates.toMutableMap()
+        val clean = template.trim()
+        if (clean.isEmpty()) nextMap.remove(folderId) else nextMap[folderId] = clean
+        updateAppSettings(cur.copy(folderNamingTemplates = nextMap))
+    }
+
+    fun openVersionHistoryDialog() {
+        viewModelScope.launch {
+            val snaps = repository.loadPageSnapshots()
+            _uiState.update { it.copy(pageSnapshots = snaps, showVersionHistoryDialog = true) }
+        }
+    }
+
+    fun dismissVersionHistoryDialog() {
+        _uiState.update { it.copy(showVersionHistoryDialog = false) }
+    }
+
+    fun saveCurrentPageSnapshot() {
+        val page = _uiState.value.selectedPage ?: return
+        viewModelScope.launch {
+            val updated = repository.recordPageSnapshot(page, "Manual snapshot")
+            _uiState.update { it.copy(pageSnapshots = updated, toastMessage = "Snapshot saved for ${page.name}") }
+        }
+    }
+
+    fun restoreSnapshotOnSelected(snapshot: com.papersnap.studio.core.PageSnapshotInfo) {
+        val page = _uiState.value.selectedPage ?: return
+        viewModelScope.launch {
+            val dims = repository.restorePageSnapshot(page, snapshot)
+            if (dims != null) {
+                updateSelected(recordHistory = true) { cur ->
+                    cur.copy(widthPx = dims.first, heightPx = dims.second, revision = cur.revision + 1)
+                }
+                _uiState.update { it.copy(showVersionHistoryDialog = false, toastMessage = "Restored: ${snapshot.label}") }
+            } else {
+                showToast("Snapshot file unavailable")
+            }
+        }
+    }
+
+    fun deskewSelectedPage() {
+        val page = _uiState.value.selectedPage ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(busyMessage = "Checking page tilt…") }
+            val res = repository.deskewPageFile(page)
+            val snaps = repository.loadPageSnapshots()
+            _uiState.update { it.copy(busyMessage = null, pageSnapshots = snaps) }
+            if (res == null) {
+                showToast("Could not deskew page")
+                return@launch
+            }
+            val (angle, w, h) = res
+            if (angle == 0f) {
+                showToast("Page is already straight")
+            } else {
+                updateSelected(recordHistory = true) { cur ->
+                    cur.copy(rot = 0, widthPx = w, heightPx = h, revision = cur.revision + 1)
+                }
+                showToast("Auto-deskewed ${String.format(Locale.US, "%+.1f", angle)}°")
+            }
+        }
+    }
+
+    fun exportZipBundleAndShare() {
+        val snap = _uiState.value
+        val docId = snap.activeDocumentId ?: return
+        val targetPages = snap.exportablePages
+        if (targetPages.isEmpty()) {
+            showToast("Select at least 1 page first")
+            return
+        }
+        val title = snap.activeDocument?.title ?: snap.pdfSettings.fileName
+        viewModelScope.launch {
+            _uiState.update { it.copy(exportBusy = true, exportStatus = "Building ZIP bundle…") }
+            runCatching {
+                repository.exportZipBundle(title, docId, targetPages, snap.pdfSettings, snap.signaturesMap)
+            }.onSuccess { zipFile ->
+                _uiState.update {
+                    it.copy(
+                        exportBusy = false,
+                        exportStatus = "ZIP bundle ready: ${zipFile.name}",
+                        shareImagesRequest = ShareImagesRequest(listOf(zipFile), "application/zip"),
+                        toastMessage = "ZIP bundle created"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(exportBusy = false, toastMessage = "ZIP export failed: ${err.message ?: "error"}")
+                }
+            }
+        }
+    }
+
+    fun ocrLineBoxesSnapshot(): Map<Long, List<OcrLineBox>> = ocrLineBoxesByPage.toMap()
+
+    fun openComparePagesDialog() {
+        if (_uiState.value.pages.size < 2) {
+            showToast("Add at least 2 pages to compare")
+            return
+        }
+        _uiState.update { it.copy(showComparePagesDialog = true) }
+    }
+
+    fun dismissComparePagesDialog() {
+        _uiState.update { it.copy(showComparePagesDialog = false) }
+    }
+
+    fun openSplitDocDialog() {
+        if (_uiState.value.pages.size < 2) {
+            showToast("Add at least 2 pages to split")
+            return
+        }
+        _uiState.update { it.copy(showSplitDocDialog = true) }
+    }
+
+    fun dismissSplitDocDialog() {
+        _uiState.update { it.copy(showSplitDocDialog = false) }
+    }
+
+    fun splitActiveDocByBookmarks() {
+        val snap = _uiState.value
+        val srcDoc = snap.activeDocument ?: return
+        val chunks = com.papersnap.studio.core.PdfSplitPlanner.planByBookmarks(srcDoc.title, srcDoc.pages)
+        if (chunks.isEmpty()) {
+            showToast("Add bookmark titles on at least 2 pages first")
+            return
+        }
+        createSplitDocuments(srcDoc, chunks)
+    }
+
+    fun splitActiveDocByBlankPages() {
+        val snap = _uiState.value
+        val srcDoc = snap.activeDocument ?: return
+        if (srcDoc.pages.size < 3) {
+            showToast("Need at least 3 pages with a blank divider page")
+            return
+        }
+        val sigMap = snap.signaturesMap
+        viewModelScope.launch {
+            _uiState.update { it.copy(busyMessage = "Detecting blank divider pages…") }
+            val blankIndices = mutableSetOf<Int>()
+            srcDoc.pages.forEachIndexed { idx, page ->
+                val bmp = repository.loadEnhancedBitmap(page, maxSide = 220, signatures = sigMap)
+                if (bmp != null) {
+                    val pixels = IntArray(bmp.width * bmp.height)
+                    bmp.getPixels(pixels, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+                    val isBlank = com.papersnap.studio.core.PdfSplitPlanner.isBlankPage(pixels, bmp.width, bmp.height)
+                    bmp.recycle()
+                    if (isBlank) blankIndices.add(idx)
+                }
+            }
+            val chunks = com.papersnap.studio.core.PdfSplitPlanner.planByBlankPages(srcDoc.title, srcDoc.pages.size, blankIndices)
+            _uiState.update { it.copy(busyMessage = null) }
+            if (chunks.isEmpty()) {
+                showToast("No blank divider page detected inside document")
+                return@launch
+            }
+            createSplitDocuments(srcDoc, chunks)
+        }
+    }
+
+    private fun createSplitDocuments(
+        srcDoc: SavedDocument,
+        chunks: List<com.papersnap.studio.core.SplitChunk>
+    ) {
+        val now = System.currentTimeMillis()
+        val newDocs = chunks.mapIndexed { i, chunk ->
+            val chunkPages = chunk.pageIndices.mapNotNull { idx ->
+                val p = srcDoc.pages.getOrNull(idx) ?: return@mapNotNull null
+                p.copy(id = now + i * 10_000L + idx)
+            }
+            SavedDocument(
+                id = UUID.randomUUID().toString(),
+                title = chunk.title,
+                pages = chunkPages,
+                selectedPageId = chunkPages.firstOrNull()?.id,
+                nextPageId = now + i * 10_000L + chunkPages.size + 10L,
+                folderId = srcDoc.folderId,
+                tags = srcDoc.tags,
+                createdAtMillis = now + i,
+                updatedAtMillis = now + i
+            )
+        }
+        _uiState.update { state ->
+            state.copy(
+                documents = newDocs + state.documents,
+                showSplitDocDialog = false,
+                toastMessage = "Created ${newDocs.size} split document(s)"
+            )
+        }
+        scheduleLibrarySave()
+    }
+
+    fun prepareLanTransferForActivePdf() {
+        val snap = _uiState.value
+        val existing = snap.lastExport
+        if (existing != null && File(existing.absolutePath).exists()) {
+            _uiState.update { it.copy(lanTransferTarget = existing.absolutePath to existing.fileName) }
+            return
+        }
+        val docId = snap.activeDocumentId ?: return
+        val targetPages = snap.exportablePages
+        if (targetPages.isEmpty()) {
+            showToast("Select at least 1 page first")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(busyMessage = "Preparing PDF for Wi-Fi transfer…") }
+            runCatching {
+                repository.exportPdf(
+                    pages = targetPages,
+                    settings = snap.pdfSettings,
+                    documentId = docId,
+                    signatures = snap.signaturesMap
+                )
+            }.onSuccess { export ->
+                _uiState.update {
+                    it.copy(
+                        busyMessage = null,
+                        lastExport = export,
+                        lanTransferTarget = export.absolutePath to export.fileName
+                    ).withActiveSynced(touchTimestamp = true, clearExportedPdf = false)
+                }
+                scheduleLibrarySave()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(busyMessage = null, toastMessage = "Transfer prep failed: ${err.message ?: "error"}")
+                }
+            }
+        }
+    }
+
+    fun dismissLanTransfer() {
+        _uiState.update { it.copy(lanTransferTarget = null) }
+    }
+
+    fun exportQrInventoryCsv(groupDuplicates: Boolean) {
+        val text = _uiState.value.qrLogText
+        val entries = com.papersnap.studio.core.QrInventoryExporter.parseEntries(text, groupDuplicates)
+        if (entries.isEmpty()) {
+            showToast("No QR entries to export")
+            return
+        }
+        val csv = com.papersnap.studio.core.QrInventoryExporter.toCsv(entries, includeCount = groupDuplicates)
+        viewModelScope.launch {
+            runCatching {
+                repository.exportPlainTextCacheFile("papersnap-qr-inventory.csv", csv)
+            }.onSuccess { file ->
+                _uiState.update {
+                    it.copy(
+                        shareImagesRequest = ShareImagesRequest(listOf(file), "text/csv"),
+                        toastMessage = "Exported ${entries.size} QR row(s) as CSV"
+                    )
+                }
+            }.onFailure {
+                showToast("QR CSV export failed")
+            }
+        }
+    }
+
+    fun exportQrInventoryXlsx(groupDuplicates: Boolean) {
+        val text = _uiState.value.qrLogText
+        val entries = com.papersnap.studio.core.QrInventoryExporter.parseEntries(text, groupDuplicates)
+        if (entries.isEmpty()) {
+            showToast("No QR entries to export")
+            return
+        }
+        val bytes = com.papersnap.studio.core.QrInventoryExporter.toXlsxBytes(entries, includeCount = groupDuplicates)
+        viewModelScope.launch {
+            runCatching {
+                repository.exportBinaryCacheFile("papersnap-qr-inventory.xlsx", bytes)
+            }.onSuccess { file ->
+                _uiState.update {
+                    it.copy(
+                        shareImagesRequest = ShareImagesRequest(
+                            listOf(file),
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        ),
+                        toastMessage = "Exported ${entries.size} QR row(s) as Excel"
+                    )
+                }
+            }.onFailure {
+                showToast("QR Excel export failed")
+            }
+        }
+    }
+
+    fun snoozeDocumentExpiry(docId: String, days: Int) {
         val now = System.currentTimeMillis()
         _uiState.update { state ->
             val updatedDocs = state.documents.map { doc ->
-                if (doc.id == docId) {
+                val curExp = doc.expiryDateMillis
+                if (doc.id == docId && curExp != null) {
                     doc.copy(
-                        renewedAtMillis = if (renewed) now else null,
+                        expiryDateMillis = ExpiryReminderHelper.snoozeByDays(curExp, days, now),
+                        renewedAtMillis = null,
                         updatedAtMillis = now
                     )
                 } else doc
             }
+            state.copy(documents = updatedDocs, toastMessage = "Snoozed reminder +${days}d")
+        }
+        scheduleLibrarySave()
+    }
+
+    fun toggleDocumentRepeatYearly(docId: String, repeat: Boolean) {
+        val now = System.currentTimeMillis()
+        _uiState.update { state ->
+            val updatedDocs = state.documents.map { doc ->
+                if (doc.id == docId) doc.copy(repeatYearly = repeat, updatedAtMillis = now) else doc
+            }
             state.copy(
                 documents = updatedDocs,
-                toastMessage = if (renewed) "Marked as renewed" else "Marked as pending renewal"
+                toastMessage = if (repeat) "Yearly repeat enabled" else "Yearly repeat disabled"
+            )
+        }
+        scheduleLibrarySave()
+    }
+
+    fun saveFormTemplate(name: String, annotations: List<PageAnnotation>) {
+        val clean = name.trim().take(24)
+        if (clean.isEmpty() || annotations.isEmpty()) return
+        val tpl = com.papersnap.studio.core.FormFillTemplate(
+            id = UUID.randomUUID().toString(),
+            name = clean,
+            annotations = annotations.map { it.copy(id = UUID.randomUUID().toString()) }
+        )
+        val cur = _uiState.value.appSettings
+        updateAppSettings(cur.copy(formTemplates = (listOf(tpl) + cur.formTemplates).take(12)))
+        showToast("Saved template \"$clean\"")
+    }
+
+    fun deleteFormTemplate(id: String) {
+        val cur = _uiState.value.appSettings
+        updateAppSettings(cur.copy(formTemplates = cur.formTemplates.filterNot { it.id == id }))
+        showToast("Template removed")
+    }
+
+    fun toggleDocumentRenewed(docId: String, renewed: Boolean) {
+        val now = System.currentTimeMillis()
+        var rolledOver = false
+        _uiState.update { state ->
+            val updatedDocs = state.documents.map { doc ->
+                if (doc.id == docId) {
+                    if (renewed && doc.repeatYearly && doc.expiryDateMillis != null) {
+                        rolledOver = true
+                        doc.copy(
+                            expiryDateMillis = ExpiryReminderHelper.advanceOneYear(doc.expiryDateMillis),
+                            renewedAtMillis = null,
+                            updatedAtMillis = now
+                        )
+                    } else {
+                        doc.copy(
+                            renewedAtMillis = if (renewed) now else null,
+                            updatedAtMillis = now
+                        )
+                    }
+                } else doc
+            }
+            state.copy(
+                documents = updatedDocs,
+                toastMessage = when {
+                    rolledOver -> "Renewed! Next reminder moved +1 year"
+                    renewed -> "Marked as renewed"
+                    else -> "Marked as pending renewal"
+                }
             )
         }
         scheduleLibrarySave()

@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Visibility
@@ -74,6 +75,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -146,6 +148,14 @@ fun EditScreen(
     onOpenReader: () -> Unit = {},
     onOpenMarginTrim: () -> Unit = {},
     onCleanOcrText: () -> Unit = {},
+    onResetToDefault: () -> Unit = {},
+    onToggleHandwritingOcr: () -> Unit = {},
+    onAutoWhiteBalanceChange: (Boolean) -> Unit = {},
+    onOpenComparePages: () -> Unit = {},
+    onOpenSplitDoc: () -> Unit = {},
+    onSelectPageIndex: (Int) -> Unit = {},
+    onAutoDeskew: () -> Unit = {},
+    onOpenVersionHistory: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val page = state.selectedPage
@@ -157,6 +167,7 @@ fun EditScreen(
     var holdOriginal by remember { mutableStateOf(false) }
     var selectTextMode by remember { mutableStateOf(false) }
     var splitRatio by remember { mutableFloatStateOf(0.5f) }
+    var previewDragX by remember { mutableFloatStateOf(0f) }
     var activeHint by remember { mutableStateOf<OptionHint?>(null) }
 
     fun showHint(title: String, detail: String) {
@@ -337,7 +348,36 @@ fun EditScreen(
                     }
 
                     Box(
-                        modifier = Modifier.fillMaxWidth().height(previewBoxHeight).padding(previewPad),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(previewBoxHeight)
+                            .padding(previewPad)
+                            .then(
+                                if (!compareMode && !holdOriginal && state.pages.size > 1) {
+                                    Modifier.pointerInput(page.id, state.pages.size) {
+                                        detectHorizontalDragGestures(
+                                            onDragStart = { previewDragX = 0f },
+                                            onHorizontalDrag = { _, dragAmount ->
+                                                previewDragX = (previewDragX + dragAmount).coerceIn(-180f, 180f)
+                                            },
+                                            onDragEnd = {
+                                                val dx = previewDragX
+                                                previewDragX = 0f
+                                                if (dx < -95f && pageNo < state.pages.size) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    onSelectAdjacent(+1)
+                                                } else if (dx > 95f && pageNo > 1) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    onSelectAdjacent(-1)
+                                                }
+                                            },
+                                            onDragCancel = { previewDragX = 0f }
+                                        )
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         if (holdOriginal) {
@@ -385,8 +425,26 @@ fun EditScreen(
                                 page = page,
                                 repository = repository,
                                 maxSide = 1000,
-                                modifier = Modifier.fillMaxWidth().height(previewImgHeight)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(previewImgHeight)
+                                    .graphicsLayer { translationX = previewDragX * 0.45f }
                             )
+                        }
+                        if (!compareMode && !holdOriginal && state.pages.size > 1) {
+                            Surface(
+                                modifier = Modifier.align(Alignment.BottomStart),
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xB8102B27)
+                            ) {
+                                Text(
+                                    text = "← Swipe →",
+                                    color = Color(0xFFD5F5E7),
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
                         }
                         if (page.widthPx > 0 && page.heightPx > 0) {
                             val dimText = if (page.rot % 180 != 0) "${page.heightPx}×${page.widthPx}" else "${page.widthPx}×${page.heightPx}"
@@ -404,6 +462,48 @@ fun EditScreen(
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
+                            }
+                        }
+                    }
+                    if (state.pages.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(PaperSnapColors.CardWhite.copy(alpha = 0.85f))
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            state.pages.forEachIndexed { idx, p ->
+                                val isCur = idx == state.selectedIndex
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .clickable { onSelectPageIndex(idx) },
+                                    shape = RoundedCornerShape(7.dp),
+                                    color = if (isCur) PaperSnapColors.MintSoft else PaperSnapColors.CardAlt,
+                                    border = BorderStroke(if (isCur) 1.6.dp else 1.dp, if (isCur) PaperSnapColors.BrandGreen else PaperSnapColors.LineHairline)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        TransformedPageImage(
+                                            page = p,
+                                            repository = repository,
+                                            maxSide = 90,
+                                            modifier = Modifier.size(width = 22.dp, height = 28.dp).clip(RoundedCornerShape(4.dp))
+                                        )
+                                        Text(
+                                            "P${idx + 1}",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (isCur) PaperSnapColors.MintInk else PaperSnapColors.InkMuted
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -449,20 +549,39 @@ fun EditScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(strings.imageEnhancement, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
-                        if (state.pages.size > 1) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
                                     .combinedClickable(
-                                        onClick = onApplyFilterToAll,
-                                        onLongClick = { showHint(strings.applyToAll, "Copies the current page's filter, contrast, brightness, sharpness, saturation, anti-glare, and B&W settings to every page in this document.") }
+                                        onClick = onResetToDefault,
+                                        onLongClick = { showHint("Reset Default", "Restores this page to your default filter (${state.appSettings.defaultFilter.label}), contrast/brightness/saturation 100%, sharpness 0%, anti-glare off, and B&W threshold 140. Undoable.") }
                                     )
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.DoneAll, contentDescription = null, tint = PaperSnapColors.BrandGreen, modifier = Modifier.size(14.dp))
+                                Icon(Icons.Rounded.RestartAlt, contentDescription = null, tint = PaperSnapColors.InkMuted, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(3.dp))
-                                Text(strings.applyToAll, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.BrandGreen)
+                                Text("Default", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkMuted)
+                            }
+                            if (state.pages.size > 1) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .combinedClickable(
+                                            onClick = onApplyFilterToAll,
+                                            onLongClick = { showHint(strings.applyToAll, "Copies the current page's filter, contrast, brightness, sharpness, saturation, anti-glare, and B&W settings to every page in this document.") }
+                                        )
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.DoneAll, contentDescription = null, tint = PaperSnapColors.BrandGreen, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(strings.applyToAll, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.BrandGreen)
+                                }
                             }
                         }
                     }
@@ -543,6 +662,33 @@ fun EditScreen(
                     )
                 }
 
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .combinedClickable(
+                            onClick = { onAutoWhiteBalanceChange(!page.autoWhiteBalance) },
+                            onLongClick = { showHint("Auto White-Balance", "Neutralizes yellow indoor tube-light or cool evening shadow tints so paper looks clean white.") }
+                        )
+                        .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Auto white-balance", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = PaperSnapColors.InkPrimary)
+                        Text("Fixes yellow bulb or warm/cool shadow casts.", fontSize = 10.5.sp, color = PaperSnapColors.InkMuted)
+                    }
+                    Switch(
+                        checked = page.autoWhiteBalance,
+                        onCheckedChange = onAutoWhiteBalanceChange,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = PaperSnapColors.BrandGreen,
+                            uncheckedThumbColor = Color.White,
+                            uncheckedTrackColor = PaperSnapColors.LineHairline
+                        )
+                    )
+                }
+
                 // Geometry + Markup actions (hold any button to view what it does)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     EditToolButton(Icons.AutoMirrored.Rounded.RotateRight, strings.rotate90, onRotate, Modifier.weight(1f)) {
@@ -591,10 +737,28 @@ fun EditScreen(
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     EditToolButton(Icons.Rounded.Visibility, "Reader Mode", onOpenReader, Modifier.weight(1f)) {
-                        showHint("Reader Mode", "Opens full-screen pinch-to-zoom reader with double-tap zoom and Night Reading inverted colors.")
+                        showHint("Reader Mode", "Opens full-screen pinch-to-zoom reader with OCR search highlights and Night Reading mode.")
                     }
                     EditToolButton(Icons.Rounded.Crop, "Trim Margins", onOpenMarginTrim, Modifier.weight(1f)) {
                         showHint("Trim Margins", "Shaves extra white borders, headers, or footers non-destructively from this page or all pages.")
+                    }
+                }
+                if (state.pages.size >= 2) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EditToolButton(Icons.Rounded.Compare, "Compare Pages", onOpenComparePages, Modifier.weight(1f)) {
+                            showHint("Compare Pages", "Side-by-side zoomable visual comparator with change heatmap overlay to spot differences between two pages.")
+                        }
+                        EditToolButton(Icons.AutoMirrored.Rounded.MenuBook, "Split Doc", onOpenSplitDoc, Modifier.weight(1f)) {
+                            showHint("Auto-Split Document", "Splits this multi-page document into separate library documents using blank divider pages or PDF bookmarks.")
+                        }
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EditToolButton(Icons.Rounded.AutoFixHigh, "Auto Deskew", onAutoDeskew, Modifier.weight(1f)) {
+                        showHint("Auto Deskew (±12°)", "Detects fine tilt on scanned text lines and automatically levels the page upright. Saves a snapshot before deskewing.")
+                    }
+                    EditToolButton(Icons.Rounded.History, "History", onOpenVersionHistory, Modifier.weight(1f)) {
+                        showHint("Version History", "View and restore up to 3 automatic pre-edit local snapshots for this page anytime.")
                     }
                 }
 
@@ -620,6 +784,34 @@ fun EditScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
+                        val hwEnabled = state.appSettings.ocrHandwritingMode
+                        Surface(
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .combinedClickable(
+                                    onClick = onToggleHandwritingOcr,
+                                    onLongClick = {
+                                        showHint(
+                                            "Handwriting+ OCR (Offline)",
+                                            "Enhances notebook/faint-pen scans locally with uneven-lighting cleanup and stroke contrast boost, then compares standard vs enhanced passes to pick the clearer text. Works 100% offline with zero model downloads."
+                                        )
+                                    }
+                                ),
+                            color = if (hwEnabled) Color(0xFF0E7490) else PaperSnapColors.CardAlt,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, if (hwEnabled) Color(0xFF0891B2) else PaperSnapColors.LineHairline)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 11.dp)) {
+                                Text(
+                                    text = if (hwEnabled) "Handwriting+ ON" else "Handwriting+",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (hwEnabled) Color.White else PaperSnapColors.InkPrimary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                         OcrLanguage.entries.forEach { lang ->
                             val selected = state.appSettings.ocrLanguage == lang
                             Surface(

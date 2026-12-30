@@ -88,4 +88,13 @@ object DocumentNamingHelper {
         return sanitizeFileName(expanded).take(80).trim('-')
             .ifBlank { sanitizeFileName(title) }
     }
+
+    fun resolveTemplateForFolder(
+        folderId: String?,
+        folderTemplates: Map<String, String>,
+        defaultTemplate: String
+    ): String {
+        val custom = folderId?.let { folderTemplates[it]?.trim() }
+        return if (!custom.isNullOrEmpty()) custom else defaultTemplate.trim().ifBlank { DEFAULT_TEMPLATE }
+    }
 }

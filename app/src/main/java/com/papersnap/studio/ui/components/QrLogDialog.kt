@@ -69,6 +69,8 @@ fun QrLogDialog(
     logText: String,
     entryCount: Int,
     onSaveToDevice: () -> Unit,
+    onExportCsv: (groupDuplicates: Boolean) -> Unit = {},
+    onExportXlsx: (groupDuplicates: Boolean) -> Unit = {},
     onShare: () -> Unit,
     onCopyAll: () -> Unit,
     onClear: () -> Unit,
@@ -79,6 +81,7 @@ fun QrLogDialog(
     val hasContent = logText.isNotBlank()
     var searchQuery by remember { mutableStateOf("") }
     var confirmClear by remember { mutableStateOf(false) }
+    var groupDuplicates by remember { mutableStateOf(true) }
 
     val visibleText = remember(logText, searchQuery) {
         QrTextLogFormatter.filterEntries(logText, searchQuery)
@@ -306,6 +309,46 @@ fun QrLogDialog(
                                 Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp), tint = PaperSnapColors.BrandGreen)
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(strings.shareAction, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = PaperSnapColors.BrandGreen)
+                            }
+                        }
+                        if (hasContent) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    modifier = Modifier.clickable { groupDuplicates = !groupDuplicates },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (groupDuplicates) PaperSnapColors.MintSoft else PaperSnapColors.CardAlt,
+                                    border = BorderStroke(1.dp, if (groupDuplicates) PaperSnapColors.BrandGreen else PaperSnapColors.LineHairline)
+                                ) {
+                                    Text(
+                                        if (groupDuplicates) "Group Qty ✓" else "All Rows",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (groupDuplicates) PaperSnapColors.MintInk else PaperSnapColors.InkPrimary,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { onExportCsv(groupDuplicates) },
+                                    modifier = Modifier.weight(1f).height(34.dp),
+                                    shape = RoundedCornerShape(9.dp),
+                                    border = BorderStroke(1.dp, PaperSnapColors.LineHairline),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) {
+                                    Text("Export CSV", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
+                                }
+                                OutlinedButton(
+                                    onClick = { onExportXlsx(groupDuplicates) },
+                                    modifier = Modifier.weight(1f).height(34.dp),
+                                    shape = RoundedCornerShape(9.dp),
+                                    border = BorderStroke(1.dp, PaperSnapColors.BrandGreen.copy(alpha = 0.6f)),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) {
+                                    Text("Export XLSX", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.BrandGreen)
+                                }
                             }
                         }
                         Row(

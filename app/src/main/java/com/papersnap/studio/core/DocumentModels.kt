@@ -111,7 +111,13 @@ data class AppSettings(
     val vaultSecretType: LockSecretType = LockSecretType.PIN,
     val vaultPinLength: Int = 4,
     val vaultUseBiometric: Boolean = true,
-    val vaultUseDeviceCredential: Boolean = false
+    val vaultUseDeviceCredential: Boolean = false,
+    val ocrHandwritingMode: Boolean = false,
+    val cropSensitivity: Int = 50,
+    val appLockTimeout: AppLockTimeout = AppLockTimeout.ONE_MIN,
+    val formTemplates: List<FormFillTemplate> = emptyList(),
+    val blockScreenshots: Boolean = false,
+    val folderNamingTemplates: Map<String, String> = emptyMap()
 )
 
 data class StorageBreakdown(
@@ -137,6 +143,7 @@ data class DocumentPage(
     val saturation: Int = 100,
     val sharpness: Int = 0,
     val antiGlare: Boolean = false,
+    val autoWhiteBalance: Boolean = false,
     val bwThreshold: Int = 145,
     val text: String = "",
     val widthPx: Int = 0,
@@ -172,12 +179,30 @@ data class PdfExportSettings(
     val bookletMode: Boolean = false
 )
 
+data class PdfVectorStamp(
+    val text: String,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val colorArgb: Long,
+    val transparentBg: Boolean = false
+)
+
+data class PdfVectorStroke(
+    val colorArgb: Long,
+    val strokeWidthNorm: Float,
+    val points: List<NormPoint>
+)
+
 data class PdfPageImage(
     val jpegBytes: ByteArray,
     val width: Int,
     val height: Int,
     val text: String,
-    val bookmarkTitle: String = ""
+    val bookmarkTitle: String = "",
+    val vectorStamps: List<PdfVectorStamp> = emptyList(),
+    val vectorStrokes: List<PdfVectorStroke> = emptyList()
 )
 
 data class PdfFilePageImage(
@@ -185,7 +210,9 @@ data class PdfFilePageImage(
     val width: Int,
     val height: Int,
     val text: String,
-    val bookmarkTitle: String = ""
+    val bookmarkTitle: String = "",
+    val vectorStamps: List<PdfVectorStamp> = emptyList(),
+    val vectorStrokes: List<PdfVectorStroke> = emptyList()
 )
 
 data class ExportResult(

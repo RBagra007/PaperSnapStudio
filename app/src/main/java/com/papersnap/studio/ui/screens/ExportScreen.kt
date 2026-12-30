@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -115,6 +116,8 @@ fun ExportScreen(
     onOpenOrBuildPdf: () -> Unit = onOpenPdf,
     onSaveOrBuildPdf: () -> Unit = onSavePdfCopy,
     onShareOrBuildPdf: () -> Unit = onSharePdf,
+    onLanTransferPdf: () -> Unit = {},
+    onExportZipBundle: () -> Unit = {},
     onSaveProject: () -> Unit,
     onImportProject: () -> Unit,
     onRequestEncryptedBackup: () -> Unit = {},
@@ -278,9 +281,16 @@ fun ExportScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         ExportPreset.entries.forEach { preset ->
-                            val matches = settings.targetMaxSizeKb == preset.targetMaxSizeKb &&
+                            val matches = settings.paperSize == preset.paperSize &&
+                                settings.orientation == preset.orientation &&
+                                settings.targetMaxSizeKb == preset.targetMaxSizeKb &&
                                 settings.qualityPercent == preset.qualityPercent &&
-                                settings.margin == preset.margin
+                                settings.margin == preset.margin &&
+                                settings.bookletMode == preset.bookletMode &&
+                                settings.darkReadingMode == preset.darkReadingMode &&
+                                (preset.addBookmarks == null || settings.addBookmarks == preset.addBookmarks) &&
+                                (preset.addPageNumbers == null || settings.addPageNumbers == preset.addPageNumbers) &&
+                                (preset.addTextLayer == null || settings.addTextLayer == preset.addTextLayer)
                             Surface(
                                 modifier = Modifier
                                     .height(33.dp)
@@ -329,6 +339,27 @@ fun ExportScreen(
                 }
 
                 if (settings.targetMaxSizeKb == 0) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Estimated PDF size",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PaperSnapColors.InkMuted
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = PaperSnapColors.MintSoft,
+                            border = BorderStroke(1.dp, PaperSnapColors.MintBorder)
+                        ) {
+                            Text(
+                                text = com.papersnap.studio.core.PdfSizeEstimator.formatEstimate(state.exportablePages, settings),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = PaperSnapColors.MintInk,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     LabeledSlider("Image quality", settings.qualityPercent, 45f..100f, onValueChange = onQualityChange)
                 }
                 SegmentedChoiceRow("Margins", PageMargin.entries, settings.margin, { it.label }, onMarginChange)
@@ -423,6 +454,75 @@ fun ExportScreen(
                                 modifier = Modifier.weight(1f),
                                 colors = SliderDefaults.colors(thumbColor = PaperSnapColors.BrandGreen, activeTrackColor = PaperSnapColors.BrandGreen)
                             )
+                        }
+                        val previewPage = state.exportablePages.firstOrNull() ?: state.pages.firstOrNull()
+                        if (previewPage != null) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().height(124.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                color = PaperSnapColors.StageBg,
+                                border = BorderStroke(1.dp, PaperSnapColors.LineHairline)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(6.dp)) {
+                                    TransformedPageImage(
+                                        page = previewPage,
+                                        repository = repository,
+                                        maxSide = 360,
+                                        modifier = Modifier.height(112.dp)
+                                    )
+                                    val wmLabel = settings.watermarkText.trim().ifBlank {
+                                        savedSignatures.firstOrNull { it.id == settings.watermarkSignatureId }?.name?.let { "LOGO: $it" }.orEmpty()
+                                    }
+                                    if (wmLabel.isNotEmpty()) {
+                                        val align = when (settings.watermarkPosition) {
+                                            WatermarkPosition.TOP_RIGHT -> Alignment.TopEnd
+                                            WatermarkPosition.BOTTOM_RIGHT -> Alignment.BottomEnd
+                                            else -> Alignment.Center
+                                        }
+                                        if (settings.watermarkPosition == WatermarkPosition.TILED) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .graphicsLayer {
+                                                        alpha = settings.watermarkOpacity
+                                                        rotationZ = settings.watermarkAngleDeg
+                                                    },
+                                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                repeat(3) {
+                                                    Text(wmLabel, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF146B57), maxLines = 1)
+                                                }
+                                            }
+                                        } else {
+                                            Text(
+                                                text = wmLabel,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color(0xFF146B57),
+                                                maxLines = 1,
+                                                modifier = Modifier
+                                                    .align(align)
+                                                    .padding(8.dp)
+                                                    .graphicsLayer {
+                                                        alpha = settings.watermarkOpacity
+                                                        rotationZ = if (settings.watermarkPosition == WatermarkPosition.DIAGONAL) settings.watermarkAngleDeg else 0f
+                                                    }
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        "LIVE PREVIEW",
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White,
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color(0xAA102B27))
+                                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -633,10 +733,34 @@ fun ExportScreen(
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = PaperSnapColors.CardWhite),
                             contentPadding = PaddingValues(horizontal = 4.dp)
                         ) {
-                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp), tint = PaperSnapColors.MintInk)
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(14.dp), tint = PaperSnapColors.MintInk)
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Share PDF", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.MintInk, maxLines = 1)
                         }
+                    }
+                    OutlinedButton(
+                        onClick = onLanTransferPdf,
+                        enabled = !state.exportBusy && (selectedCount > 0 || readyExport != null),
+                        modifier = Modifier.fillMaxWidth().height(38.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.BrandGreen.copy(alpha = 0.45f)),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = PaperSnapColors.CardWhite)
+                    ) {
+                        Icon(Icons.Rounded.Wifi, contentDescription = null, modifier = Modifier.size(15.dp), tint = PaperSnapColors.BrandGreen)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Offline Wi-Fi Transfer (QR to PC / Phone)", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.BrandGreen)
+                    }
+                    OutlinedButton(
+                        onClick = onExportZipBundle,
+                        enabled = !state.exportBusy && selectedCount > 0,
+                        modifier = Modifier.fillMaxWidth().height(38.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, PaperSnapColors.LineHairline),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = PaperSnapColors.CardWhite)
+                    ) {
+                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(15.dp), tint = PaperSnapColors.InkPrimary)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Export ZIP Bundle (PDF + OCR TXT + Images)", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary)
                     }
                 }
             }

@@ -117,6 +117,18 @@
             </intent-filter>
         </receiver>
 
+        <!-- Android Quick Settings Shade Tile ("Quick Scan") -->
+        <service
+            android:name=".data.QuickScanTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher_monochrome"
+            android:label="Quick Scan"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

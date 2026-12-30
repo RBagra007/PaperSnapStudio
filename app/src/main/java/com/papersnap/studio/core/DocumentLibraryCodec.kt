@@ -41,7 +41,8 @@ data class SavedDocument(
     val deletedAtMillis: Long? = null,
     val expiryDateMillis: Long? = null,
     val voiceMemoFileName: String? = null,
-    val renewedAtMillis: Long? = null
+    val renewedAtMillis: Long? = null,
+    val repeatYearly: Boolean = false
 ) {
     val pageCount: Int get() = pages.size
     val hasOcrText: Boolean get() = pages.any { it.text.isNotBlank() }
@@ -193,7 +194,8 @@ object DocumentLibraryCodec {
                         deletedAtMillis = deletedAt,
                         expiryDateMillis = expiryAt,
                         voiceMemoFileName = voiceMemoFileName,
-                        renewedAtMillis = renewedAt
+                        renewedAtMillis = renewedAt,
+                        repeatYearly = obj.optBoolean("repeatYearly", false)
                     )
                 )
             }
@@ -233,6 +235,7 @@ object DocumentLibraryCodec {
                     saturation = o.optInt("saturation", 100).coerceIn(0, 180),
                     sharpness = o.optInt("sharpness", 0).coerceIn(0, 100),
                     antiGlare = o.optBoolean("antiGlare", false),
+                    autoWhiteBalance = o.optBoolean("autoWhiteBalance", false),
                     bwThreshold = o.optInt("bwThreshold", 145).coerceIn(60, 220),
                     text = o.optString("text", ""),
                     widthPx = o.optInt("widthPx", 0),
@@ -380,6 +383,14 @@ object DocumentLibraryCodec {
         put("vaultPinLength", settings.vaultPinLength)
         put("vaultUseBiometric", settings.vaultUseBiometric)
         put("vaultUseDeviceCredential", settings.vaultUseDeviceCredential)
+        put("ocrHandwritingMode", settings.ocrHandwritingMode)
+        put("cropSensitivity", settings.cropSensitivity)
+        put("appLockTimeout", settings.appLockTimeout.wireValue)
+        put("formTemplates", FormTemplateCodec.encodeTemplates(settings.formTemplates))
+        put("blockScreenshots", settings.blockScreenshots)
+        put("folderNamingTemplates", JSONObject().apply {
+            settings.folderNamingTemplates.forEach { (k, v) -> if (v.isNotBlank()) put(k, v) }
+        })
     }.toString()
 
     fun decodeSettings(jsonText: String): AppSettings = runCatching {
@@ -467,7 +478,22 @@ object DocumentLibraryCodec {
             vaultSecretType = LockSecretType.fromWire(o.optString("vaultSecretType", "pin")),
             vaultPinLength = o.optInt("vaultPinLength", 4).coerceIn(4, 6),
             vaultUseBiometric = o.optBoolean("vaultUseBiometric", true),
-            vaultUseDeviceCredential = vaultUseDeviceCred
+            vaultUseDeviceCredential = vaultUseDeviceCred,
+            ocrHandwritingMode = o.optBoolean("ocrHandwritingMode", false),
+            cropSensitivity = o.optInt("cropSensitivity", 50).coerceIn(0, 100),
+            appLockTimeout = AppLockTimeout.fromWire(o.optString("appLockTimeout", "1m")),
+            formTemplates = FormTemplateCodec.decodeTemplates(o.optJSONArray("formTemplates")),
+            blockScreenshots = o.optBoolean("blockScreenshots", false),
+            folderNamingTemplates = o.optJSONObject("folderNamingTemplates")?.let { mapObj ->
+                buildMap {
+                    val keys = mapObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = mapObj.optString(k, "").trim()
+                        if (k.isNotBlank() && v.isNotBlank()) put(k, v)
+                    }
+                }
+            } ?: emptyMap()
         )
     }.getOrElse { AppSettings() }
 
@@ -513,6 +539,7 @@ object DocumentLibraryCodec {
         put("expiryDateMillis", doc.expiryDateMillis ?: JSONObject.NULL)
         put("voiceMemoFileName", doc.voiceMemoFileName ?: JSONObject.NULL)
         put("renewedAtMillis", doc.renewedAtMillis ?: JSONObject.NULL)
+        put("repeatYearly", doc.repeatYearly)
         put("pdfSettings", encodePdfSettings(doc.pdfSettings))
         put("pages", encodePages(doc.pages))
     }
@@ -531,6 +558,7 @@ object DocumentLibraryCodec {
                     put("saturation", p.saturation)
                     put("sharpness", p.sharpness)
                     put("antiGlare", p.antiGlare)
+                    put("autoWhiteBalance", p.autoWhiteBalance)
                     put("bwThreshold", p.bwThreshold)
                     put("text", p.text)
                     put("widthPx", p.widthPx)

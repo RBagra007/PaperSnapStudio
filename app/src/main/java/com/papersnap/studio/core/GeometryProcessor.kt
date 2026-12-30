@@ -55,7 +55,12 @@ object GeometryProcessor {
      * dual-polarity Otsu/shifted connected-component contours -> convex hull & max-area quad ->
      * IRLS directional gradient edge-line fitting & corner intersection -> multi-signal scoring.
      */
-    fun detectDocumentQuad(pixels: IntArray, width: Int, height: Int): QuadDetectionResult {
+    fun detectDocumentQuad(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        sensitivity: Int = 50
+    ): QuadDetectionResult {
         if (width < 24 || height < 24 || pixels.size < width * height) {
             return QuadDetectionResult(defaultQuad(width.toDouble(), height.toDouble()), 0f, false)
         }
@@ -67,7 +72,7 @@ object GeometryProcessor {
             val b = argb and 0xFF
             gray[i] = ((77 * r + 150 * g + 29 * b) ushr 8).toByte()
         }
-        return detectDocumentQuadFromLuma(gray, width, height)
+        return detectDocumentQuadFromLuma(gray, width, height, sensitivity = sensitivity)
     }
 
     /**
@@ -115,12 +120,15 @@ object GeometryProcessor {
     /**
      * Fast direct Y-plane / grayscale detector suitable for real-time CameraX ImageAnalysis
      * and still-photo corner initialization. Pass a thread-local [workspace] to avoid per-frame GC.
+     * [sensitivity] (`0..100`, default `50`) tunes Sobel/Otsu/confidence thresholds so white
+     * documents on light backgrounds can be caught more aggressively when needed.
      */
     fun detectDocumentQuadFromLuma(
         luma: ByteArray,
         width: Int,
         height: Int,
-        workspace: QuadDetectionWorkspace? = null
+        workspace: QuadDetectionWorkspace? = null,
+        sensitivity: Int = 50
     ): QuadDetectionResult {
         if (width < 24 || height < 24 || luma.size < width * height) {
             return QuadDetectionResult(defaultQuad(width.toDouble(), height.toDouble()), 0f, false)
@@ -187,8 +195,9 @@ object GeometryProcessor {
         val candidates = ArrayList<List<PointD>>(10)
 
         // Strategy 1 & 2: Noise-suppressed Sobel outer boundary scans (strong + sensitive tiers)
-        val strongThresh = max(46.0, meanMag + 1.60 * stdMag)
-        val softThresh = max(28.0, meanMag + 1.05 * stdMag)
+        val sensFactor = (1.0 - ((sensitivity.coerceIn(0, 100) - 50) / 100.0) * 0.55).coerceIn(0.68, 1.32)
+        val strongThresh = max(30.0, (meanMag + 1.60 * stdMag) * sensFactor)
+        val softThresh = max(18.0, (meanMag + 1.05 * stdMag) * sensFactor)
         extractSupportedSobelQuad(mags, width, height, border, strongThresh, minNeighbors = 2)?.let {
             candidates.add(it)
         }
@@ -198,7 +207,8 @@ object GeometryProcessor {
 
         // Strategy 3..6: Dual-polarity Otsu + shadow-tolerant shifted luminance connected components
         val otsu = computeOtsuThreshold(hist, countMag)
-        if (otsu.separability >= 0.20) {
+        val minSep = (0.20 * sensFactor).coerceIn(0.11, 0.28)
+        if (otsu.separability >= minSep) {
             val maskLong = 150
             val maskScale = max(1, max(width, height) / maskLong)
             val mw = width / maskScale
@@ -232,7 +242,7 @@ object GeometryProcessor {
             return QuadDetectionResult(defaultQuad(width.toDouble(), height.toDouble()), 0f, false)
         }
 
-        val edgeFloor = max(24.0, meanMag + 0.55 * stdMag).toFloat()
+        val edgeFloor = max(14.0, (meanMag + 0.55 * stdMag) * sensFactor).toFloat()
         var bestQuad: List<PointD>? = null
         var bestScore = Double.NEGATIVE_INFINITY
         var bestConfidence = 0f
@@ -258,8 +268,10 @@ object GeometryProcessor {
             }
         }
 
+        val minScore = (0.36 * sensFactor).coerceIn(0.24, 0.45)
+        val minConfidence = (0.28f * sensFactor.toFloat()).coerceIn(0.16f, 0.36f)
         val winner = bestQuad
-        if (winner == null || bestScore < 0.36 || bestConfidence < 0.28f) {
+        if (winner == null || bestScore < minScore || bestConfidence < minConfidence) {
             return QuadDetectionResult(defaultQuad(width.toDouble(), height.toDouble()), 0f, false)
         }
 

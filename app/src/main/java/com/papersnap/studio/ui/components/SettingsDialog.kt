@@ -340,6 +340,32 @@ fun SettingsDialog(
                                     onCheckedChange = { onSettingsChange(settings.copy(useBiometricLock = it)) }
                                 )
                             }
+                            if (settings.appLockEnabled) {
+                                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Text("Auto-lock timeout", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        com.papersnap.studio.core.AppLockTimeout.entries.forEach { t ->
+                                            ChoicePill(
+                                                label = t.label,
+                                                selected = settings.appLockTimeout == t,
+                                                modifier = Modifier.padding(0.dp),
+                                                horizontalPad = 10
+                                            ) {
+                                                onSettingsChange(settings.copy(appLockTimeout = t))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            SettingsSwitchRow(
+                                title = "Block screenshots & app previews",
+                                subtitle = "Enables Android FLAG_SECURE to hide sensitive IDs and Vault docs in Recent Apps.",
+                                checked = settings.blockScreenshots,
+                                onCheckedChange = { onSettingsChange(settings.copy(blockScreenshots = it)) }
+                            )
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                                 OutlinedButton(
                                     onClick = { secretSetupTarget = false to LockSecretType.PIN },
@@ -529,6 +555,23 @@ fun SettingsDialog(
                         checked = settings.promptCropAfterCapture,
                         onCheckedChange = { onSettingsChange(settings.copy(promptCropAfterCapture = it)) }
                     )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Auto-crop sensitivity", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkLabel)
+                            Text("${settings.cropSensitivity}%", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = PaperSnapColors.BrandGreen)
+                        }
+                        Text(
+                            "Higher values catch faint white paper on light tables; lower values prevent false crops.",
+                            fontSize = 10.5.sp,
+                            color = PaperSnapColors.InkMuted
+                        )
+                        androidx.compose.material3.Slider(
+                            value = settings.cropSensitivity.toFloat(),
+                            onValueChange = { onSettingsChange(settings.copy(cropSensitivity = it.toInt().coerceIn(0, 100))) },
+                            valueRange = 0f..100f
+                        )
+                    }
 
                     SettingsSwitchRow(
                         title = "Volume button shutter",

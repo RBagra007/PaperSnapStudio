@@ -123,6 +123,33 @@ object ExpiryReminderHelper {
         return DocumentLibraryCodec.formatTimestamp(lastBackupMillis, nowMillis)
     }
 
+    /** Snoozes an expiry reminder forward by [days] from today or the current expiry date (whichever is later). */
+    fun snoozeByDays(
+        currentExpiryMillis: Long,
+        days: Int,
+        nowMillis: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): Long {
+        val base = maxOf(startOfDayMillis(currentExpiryMillis, timeZone), startOfDayMillis(nowMillis, timeZone))
+        return Calendar.getInstance(timeZone).apply {
+            timeInMillis = base
+            add(Calendar.DAY_OF_YEAR, days.coerceAtLeast(1))
+            set(Calendar.HOUR_OF_DAY, 9)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    /** Advances a yearly-repeating expiry date forward by 1 calendar year. */
+    fun advanceOneYear(
+        currentExpiryMillis: Long,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): Long = Calendar.getInstance(timeZone).apply {
+        timeInMillis = currentExpiryMillis
+        add(Calendar.YEAR, 1)
+    }.timeInMillis
+
     private fun startOfDayMillis(millis: Long, timeZone: TimeZone): Long =
         Calendar.getInstance(timeZone).apply {
             timeInMillis = millis

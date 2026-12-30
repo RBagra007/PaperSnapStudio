@@ -7,13 +7,19 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.papersnap.studio.core.HandwritingOcrPreprocessor
 import com.papersnap.studio.core.OcrLanguage
+import com.papersnap.studio.core.OcrTextCleaner
 import com.papersnap.studio.core.OcrTextHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 data class OcrLineBox(
     val text: String,
@@ -34,6 +40,8 @@ data class OcrScanResult(
  * - `full` flavor bundles Latin, Devanagari, Chinese, Japanese, and Korean.
  * - `lite` flavor bundles Latin (English) + Devanagari (Hindi) for a much smaller APK.
  * `OcrLanguage.AUTO` runs Latin and Devanagari concurrently for ~1.6-2x faster bilingual scans.
+ * Enhanced Handwriting mode runs adaptive background normalization + soft stroke contrast
+ * and compares standard vs enhanced passes, picking whichever yields higher text quality.
  */
 object OcrEngine {
 
@@ -49,13 +57,72 @@ object OcrEngine {
 
     suspend fun recognizeText(
         bitmap: Bitmap,
-        language: OcrLanguage = OcrLanguage.LATIN
-    ): String = recognizeWithBoxes(bitmap, language).text
+        language: OcrLanguage = OcrLanguage.LATIN,
+        handwritingMode: Boolean = false
+    ): String = recognizeWithBoxes(bitmap, language, handwritingMode).text
 
     suspend fun recognizeWithBoxes(
         bitmap: Bitmap,
-        language: OcrLanguage = OcrLanguage.LATIN
+        language: OcrLanguage = OcrLanguage.LATIN,
+        handwritingMode: Boolean = false
     ): OcrScanResult {
+        val primary = runSinglePass(bitmap, language)
+        val shouldTryEnhanced = handwritingMode || HandwritingOcrPreprocessor.scoreOcrText(primary.text) < 28.0
+        if (!shouldTryEnhanced) {
+            return primary
+        }
+
+        val enhancedBmp = withContext(Dispatchers.Default) {
+            buildHandwritingEnhancedBitmap(bitmap)
+        } ?: return primary
+
+        val secondary = try {
+            runSinglePass(enhancedBmp, language)
+        } finally {
+            if (enhancedBmp !== bitmap && !enhancedBmp.isRecycled) enhancedBmp.recycle()
+        }
+
+        val primaryScore = HandwritingOcrPreprocessor.scoreOcrText(primary.text)
+        val secondaryScore = HandwritingOcrPreprocessor.scoreOcrText(secondary.text)
+        val winner = if (secondaryScore > primaryScore) secondary else primary
+        val finalText = if (handwritingMode && winner.text.isNotBlank()) {
+            OcrTextCleaner.clean(winner.text)
+        } else {
+            winner.text
+        }
+        val modeNote = when {
+            handwritingMode && secondaryScore > primaryScore ->
+                "Handwriting+ enhanced pass selected"
+            !handwritingMode && secondaryScore > primaryScore ->
+                "Auto-enhanced pass improved text readability"
+            else -> null
+        }
+        val combinedNote = listOfNotNull(winner.fallbackNote, modeNote).joinToString(" · ").ifBlank { null }
+        return winner.copy(text = finalText, fallbackNote = combinedNote)
+    }
+
+    private fun buildHandwritingEnhancedBitmap(source: Bitmap): Bitmap? = runCatching {
+        if (source.isRecycled) return null
+        val longest = max(source.width, source.height).coerceAtLeast(1)
+        // Gently upscale small handwriting photos so thin cursive strokes remain crisp for ML Kit
+        val working = if (longest < 1600) {
+            val scale = (1800f / longest).coerceAtMost(2.2f)
+            val nw = (source.width * scale).roundToInt().coerceAtLeast(1)
+            val nh = (source.height * scale).roundToInt().coerceAtLeast(1)
+            Bitmap.createScaledBitmap(source, nw, nh, true)
+        } else {
+            source
+        }
+        val w = working.width
+        val h = working.height
+        val pixels = IntArray(w * h)
+        working.getPixels(pixels, 0, w, 0, 0, w, h)
+        if (working !== source && !working.isRecycled) working.recycle()
+        val enhanced = HandwritingOcrPreprocessor.enhancePixels(pixels, w, h)
+        Bitmap.createBitmap(enhanced, w, h, Bitmap.Config.ARGB_8888)
+    }.getOrNull()
+
+    private suspend fun runSinglePass(bitmap: Bitmap, language: OcrLanguage): OcrScanResult {
         val inputImage = InputImage.fromBitmap(bitmap, 0)
         val w = bitmap.width.coerceAtLeast(1).toFloat()
         val h = bitmap.height.coerceAtLeast(1).toFloat()

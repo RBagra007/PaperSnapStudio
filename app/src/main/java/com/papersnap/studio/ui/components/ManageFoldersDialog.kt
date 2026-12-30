@@ -232,13 +232,17 @@ fun EditFolderDialog(
     folder: DocumentFolder,
     allFolders: List<DocumentFolder>,
     docCount: Int,
+    currentNamingTemplate: String = "",
+    onSaveNamingTemplate: (String) -> Unit = {},
     onSave: (newName: String, colorHex: Long) -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var name by remember(folder.id) { mutableStateOf(folder.name) }
     var selectedColor by remember(folder.id) { mutableLongStateOf(folder.colorHex) }
+    var namingDraft by remember(folder.id, currentNamingTemplate) { mutableStateOf(currentNamingTemplate) }
     var showDeleteConfirm by remember(folder.id) { mutableStateOf(false) }
+    var showRgbPicker by remember(folder.id) { mutableStateOf(false) }
 
     val trimmed = name.trim()
     val isDuplicate = DocumentLibraryCodec.folderNameExists(
@@ -247,6 +251,15 @@ fun EditFolderDialog(
         excludeFolderId = folder.id
     )
     val canSave = trimmed.isNotEmpty() && !isDuplicate
+
+    if (showRgbPicker) {
+        RgbColorPickerDialog(
+            title = "Folder RGB Color",
+            initialColorArgb = selectedColor,
+            onConfirm = { picked -> selectedColor = picked; showRgbPicker = false },
+            onDismiss = { showRgbPicker = false }
+        )
+    }
 
     if (showDeleteConfirm) {
         DeleteFolderConfirmDialog(
@@ -265,7 +278,7 @@ fun EditFolderDialog(
         containerColor = PaperSnapColors.CardWhite,
         title = { Text("Edit folder", fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(30) },
@@ -279,11 +292,25 @@ fun EditFolderDialog(
                     colors = textFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = namingDraft,
+                    onValueChange = { namingDraft = it.take(60) },
+                    singleLine = true,
+                    label = { Text("Auto naming rule (optional)") },
+                    placeholder = { Text("e.g. {category}_{date}_{title}", fontSize = 11.sp) },
+                    supportingText = { Text("Tokens: {category} {date} {title} {ref} {seq}", fontSize = 10.sp) },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = textFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     FolderColorPalette.forEach { hex ->
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(28.dp)
                                 .clip(CircleShape)
                                 .background(Color(hex))
                                 .clickable { selectedColor = hex },
@@ -299,6 +326,10 @@ fun EditFolderDialog(
                             }
                         }
                     }
+                    RgbSwatchButton(
+                        selectedColorArgb = selectedColor,
+                        onClick = { showRgbPicker = true }
+                    )
                 }
                 TextButton(
                     onClick = { showDeleteConfirm = true },
@@ -323,7 +354,10 @@ fun EditFolderDialog(
         confirmButton = {
             TextButton(
                 enabled = canSave,
-                onClick = { onSave(trimmed, selectedColor) }
+                onClick = {
+                    onSaveNamingTemplate(namingDraft.trim())
+                    onSave(trimmed, selectedColor)
+                }
             ) {
                 Text(
                     "Save",

@@ -199,6 +199,22 @@ class PageRepository(private val context: Context) {
         }.getOrNull()
     }
 
+    /** Re-runs automatic background removal on an already saved uploaded signature or stamp PNG. */
+    suspend fun recleanSignatureImage(fileName: String, sensitivity: Int = 64): Bitmap? = withContext(Dispatchers.IO) {
+        val current = loadSignatureBitmapSync(fileName) ?: return@withContext null
+        val cleaned = processSignatureBitmap(current, sensitivity = sensitivity, inkColorArgb = null)
+            ?: return@withContext null
+        runCatching {
+            val target = signatureFile(fileName)
+            FileOutputStream(target).use { out ->
+                cleaned.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            val copy = cleaned.copy(Bitmap.Config.ARGB_8888, false)
+            signatureBitmapCache.put(fileName, copy)
+            copy
+        }.getOrNull()
+    }
+
     fun loadSignatureBitmapSync(fileName: String): Bitmap? {
         signatureBitmapCache.get(fileName)?.let { cached ->
             if (!cached.isRecycled) return cached
@@ -1189,12 +1205,79 @@ class PageRepository(private val context: Context) {
             for ((maxSide, quality) in attempts) {
                 val renderedCache = arrayOfNulls<File>(pages.size)
                 val renderedSizes = Array(pages.size) { 800 to 1100 }
+                val vectorStampsCache = Array<List<com.papersnap.studio.core.PdfVectorStamp>>(pages.size) { emptyList() }
+                val vectorStrokesCache = Array<List<com.papersnap.studio.core.PdfVectorStroke>>(pages.size) { emptyList() }
                 val fileItems = ArrayList<PdfFilePageImage>()
                 var blankTmp: File? = null
                 try {
                     pages.forEachIndexed { idx, page ->
+                        val rasterPage = if (!settings.darkReadingMode && page.annotations.isNotEmpty()) {
+                            val vStamps = mutableListOf<com.papersnap.studio.core.PdfVectorStamp>()
+                            val vStrokes = mutableListOf<com.papersnap.studio.core.PdfVectorStroke>()
+                            val remaining = mutableListOf<com.papersnap.studio.core.PageAnnotation>()
+                            for (ann in page.annotations) {
+                                when {
+                                    ann.type == com.papersnap.studio.core.AnnotationType.TEXT_STAMP &&
+                                        PdfGenerator.isAsciiPrintable(ann.text.trim()) -> {
+                                        vStamps.add(
+                                            com.papersnap.studio.core.PdfVectorStamp(
+                                                text = ann.text.trim(),
+                                                left = ann.left,
+                                                top = ann.top,
+                                                right = ann.right,
+                                                bottom = ann.bottom,
+                                                colorArgb = ann.colorArgb,
+                                                transparentBg = ann.transparentBg
+                                            )
+                                        )
+                                    }
+                                    ann.type == com.papersnap.studio.core.AnnotationType.PEN &&
+                                        ann.alpha >= 0.99f && ann.points.size >= 2 -> {
+                                        vStrokes.add(
+                                            com.papersnap.studio.core.PdfVectorStroke(
+                                                colorArgb = ann.colorArgb,
+                                                strokeWidthNorm = ann.strokeWidthNorm,
+                                                points = ann.points
+                                            )
+                                        )
+                                    }
+                                    ann.type == com.papersnap.studio.core.AnnotationType.SIGNATURE -> {
+                                        val sig = ann.signatureId?.let { signatures[it] }
+                                        if (sig != null && sig.imageFileName == null && sig.strokes.isNotEmpty()) {
+                                            val l = minOf(ann.left, ann.right)
+                                            val t = minOf(ann.top, ann.bottom)
+                                            val bw = (maxOf(ann.left, ann.right) - l).coerceAtLeast(0.01f)
+                                            val bh = (maxOf(ann.top, ann.bottom) - t).coerceAtLeast(0.01f)
+                                            val swNorm = (minOf(bw, bh) * 0.045f).coerceIn(0.002f, 0.012f)
+                                            sig.strokes.forEach { rawStroke ->
+                                                val smooth = com.papersnap.studio.core.SignatureSmoothing.smoothStroke(rawStroke)
+                                                if (smooth.size >= 2) {
+                                                    vStrokes.add(
+                                                        com.papersnap.studio.core.PdfVectorStroke(
+                                                            colorArgb = sig.colorArgb,
+                                                            strokeWidthNorm = swNorm,
+                                                            points = smooth.map { p ->
+                                                                com.papersnap.studio.core.NormPoint(l + p.x * bw, t + p.y * bh)
+                                                            }
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            remaining.add(ann)
+                                        }
+                                    }
+                                    else -> remaining.add(ann)
+                                }
+                            }
+                            vectorStampsCache[idx] = vStamps
+                            vectorStrokesCache[idx] = vStrokes
+                            page.copy(annotations = remaining)
+                        } else {
+                            page
+                        }
                         val enhanced = loadEnhancedBitmap(
-                            page = page,
+                            page = rasterPage,
                             maxSide = maxSide,
                             signatures = signatures,
                             watermarkText = bitmapWatermarkText,
@@ -1228,7 +1311,17 @@ class PageRepository(private val context: Context) {
                             } else {
                                 val f = renderedCache[pageIdx] ?: continue
                                 val sz = renderedSizes[pageIdx]
-                                fileItems.add(PdfFilePageImage(f, sz.first, sz.second, pages[pageIdx].text, "Slot ${slotPos + 1}"))
+                                fileItems.add(
+                                    PdfFilePageImage(
+                                        jpegFile = f,
+                                        width = sz.first,
+                                        height = sz.second,
+                                        text = pages[pageIdx].text,
+                                        bookmarkTitle = "Slot ${slotPos + 1}",
+                                        vectorStamps = vectorStampsCache[pageIdx],
+                                        vectorStrokes = vectorStrokesCache[pageIdx]
+                                    )
+                                )
                             }
                         }
                     } else {
@@ -1241,7 +1334,9 @@ class PageRepository(private val context: Context) {
                                     width = sz.first,
                                     height = sz.second,
                                     text = page.text,
-                                    bookmarkTitle = page.bookmarkTitle.ifBlank { page.name }
+                                    bookmarkTitle = page.bookmarkTitle.ifBlank { page.name },
+                                    vectorStamps = vectorStampsCache[idx],
+                                    vectorStrokes = vectorStrokesCache[idx]
                                 )
                             )
                         }
@@ -1747,11 +1842,14 @@ class PageRepository(private val context: Context) {
         var current = src
         var owned = false
 
-        if (ImageFilterMath.requiresPixelProcessing(page.filter) || page.antiGlare || page.sharpness > 0) {
+        if (ImageFilterMath.requiresPixelProcessing(page.filter) || page.autoWhiteBalance || page.antiGlare || page.sharpness > 0) {
             val w = current.width
             val h = current.height
             var pixels = IntArray(w * h)
             current.getPixels(pixels, 0, w, 0, 0, w, h)
+            if (page.autoWhiteBalance) {
+                pixels = com.papersnap.studio.core.AutoWhiteBalanceProcessor.applyWhiteBalancePixels(pixels, w, h)
+            }
             if (page.antiGlare) {
                 pixels = ImageFilterMath.applyGlareReductionPixels(pixels, w, h)
             }
@@ -2120,6 +2218,9 @@ class PageRepository(private val context: Context) {
     suspend fun exportPlainTextCacheFile(fileName: String, content: String): File =
         exportBytesToCache(fileName, content.toByteArray(Charsets.UTF_8))
 
+    suspend fun exportBinaryCacheFile(fileName: String, bytes: ByteArray): File =
+        exportBytesToCache(fileName, bytes)
+
     suspend fun exportBitmapPngToCache(fileName: String, bitmap: Bitmap): File = withContext(Dispatchers.IO) {
         val outDir = File(exportsDir, "qr").apply { mkdirs() }
         val file = File(outDir, fileName)
@@ -2279,5 +2380,168 @@ class PageRepository(private val context: Context) {
             sample *= 2
         }
         return sample
+    }
+
+    private val ocrBoxesFile get() = File(pagesDir.parentFile ?: pagesDir, "ocr_boxes.json")
+    private val snapshotsDir get() = File(pagesDir.parentFile ?: pagesDir, "snapshots").apply { mkdirs() }
+    private val snapshotsIndexFile get() = File(pagesDir.parentFile ?: pagesDir, "page_snapshots.json")
+
+    suspend fun loadPersistedOcrBoxes(): Map<Long, List<OcrLineBox>> = withContext(Dispatchers.IO) {
+        if (!ocrBoxesFile.exists()) return@withContext emptyMap()
+        val decoded = runCatching {
+            com.papersnap.studio.core.OcrBoxCodec.decode(ocrBoxesFile.readText(Charsets.UTF_8))
+        }.getOrDefault(emptyMap())
+        decoded.mapValues { (_, list) ->
+            list.map { b -> OcrLineBox(b.text, b.left, b.top, b.right, b.bottom) }
+        }
+    }
+
+    suspend fun savePersistedOcrBoxes(byPage: Map<Long, List<OcrLineBox>>) = withContext(Dispatchers.IO) {
+        runCatching {
+            val encodedMap = byPage.mapValues { (_, list) ->
+                list.map { b ->
+                    com.papersnap.studio.core.PersistedOcrBox(b.left, b.top, b.right, b.bottom, b.text)
+                }
+            }
+            ocrBoxesFile.writeText(com.papersnap.studio.core.OcrBoxCodec.encode(encodedMap), Charsets.UTF_8)
+        }
+    }
+
+    suspend fun loadPageSnapshots(): List<com.papersnap.studio.core.PageSnapshotInfo> = withContext(Dispatchers.IO) {
+        if (!snapshotsIndexFile.exists()) return@withContext emptyList()
+        runCatching {
+            com.papersnap.studio.core.PageSnapshotCodec.decode(snapshotsIndexFile.readText(Charsets.UTF_8))
+                .filter { File(snapshotsDir, it.fileName).exists() }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun recordPageSnapshot(
+        page: DocumentPage,
+        label: String
+    ): List<com.papersnap.studio.core.PageSnapshotInfo> = withContext(Dispatchers.IO) {
+        val src = File(pagesDir, page.fileName)
+        if (!src.exists()) return@withContext loadPageSnapshots()
+        val existing = loadPageSnapshots().toMutableList()
+        val snapId = UUID.randomUUID().toString()
+        val snapFileName = "snap_${page.id}_${System.currentTimeMillis()}_${snapId.take(6)}.jpg"
+        runCatching {
+            src.copyTo(File(snapshotsDir, snapFileName), overwrite = true)
+            existing.add(
+                0,
+                com.papersnap.studio.core.PageSnapshotInfo(
+                    id = snapId,
+                    pageId = page.id,
+                    fileName = snapFileName,
+                    label = label,
+                    savedAtMillis = System.currentTimeMillis()
+                )
+            )
+            // Keep at most MAX_SNAPSHOTS_PER_PAGE per page id
+            val forPage = existing.filter { it.pageId == page.id }
+            if (forPage.size > com.papersnap.studio.core.PageSnapshotCodec.MAX_SNAPSHOTS_PER_PAGE) {
+                val overflow = forPage.drop(com.papersnap.studio.core.PageSnapshotCodec.MAX_SNAPSHOTS_PER_PAGE)
+                overflow.forEach { old ->
+                    runCatching { File(snapshotsDir, old.fileName).delete() }
+                    existing.removeAll { it.id == old.id }
+                }
+            }
+            snapshotsIndexFile.writeText(com.papersnap.studio.core.PageSnapshotCodec.encode(existing), Charsets.UTF_8)
+        }
+        existing
+    }
+
+    suspend fun restorePageSnapshot(
+        page: DocumentPage,
+        snapshot: com.papersnap.studio.core.PageSnapshotInfo
+    ): Pair<Int, Int>? = withContext(Dispatchers.IO) {
+        val snapFile = File(snapshotsDir, snapshot.fileName)
+        val dst = File(pagesDir, page.fileName)
+        if (!snapFile.exists()) return@withContext null
+        runCatching {
+            snapFile.copyTo(dst, overwrite = true)
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(dst.absolutePath, opts)
+            evictCacheFor(page.fileName)
+            opts.outWidth.coerceAtLeast(1) to opts.outHeight.coerceAtLeast(1)
+        }.getOrNull()
+    }
+
+    /** Estimates fine tilt and deskews the underlying page image if |angle| >= 0.7°. */
+    suspend fun deskewPageFile(page: DocumentPage): Triple<Float, Int, Int>? = withContext(Dispatchers.IO) {
+        val src = loadRotatedBitmap(page, maxSide = 2200) ?: return@withContext null
+        val w = src.width
+        val h = src.height
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        val angleDeg = com.papersnap.studio.core.DeskewEstimator.estimateCorrectionAngleDeg(pixels, w, h)
+        if (angleDeg == 0f) {
+            src.recycle()
+            return@withContext Triple(0f, w, h)
+        }
+        // Save automatic snapshot before overwriting page file
+        recordPageSnapshot(page, "Before deskew")
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(Color.WHITE)
+        val matrix = Matrix().apply {
+            postTranslate(-w / 2f, -h / 2f)
+            postRotate(angleDeg)
+            postTranslate(w / 2f, h / 2f)
+        }
+        canvas.drawBitmap(src, matrix, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        src.recycle()
+        val dst = File(pagesDir, page.fileName)
+        FileOutputStream(dst).use { out.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        out.recycle()
+        evictCacheFor(page.fileName)
+        Triple(angleDeg, w, h)
+    }
+
+    suspend fun exportZipBundle(
+        docTitle: String,
+        docId: String,
+        pages: List<DocumentPage>,
+        settings: PdfExportSettings,
+        signatures: Map<String, SavedSignature>
+    ): File = withContext(Dispatchers.IO) {
+        val safeTitle = sanitizeFileName(docTitle.ifBlank { settings.fileName })
+        val pdfExport = exportPdf(pages, settings, docId, signatures)
+        val fileEntries = mutableListOf(
+            com.papersnap.studio.core.BundleZipExporter.FileEntry("${safeTitle}.pdf", File(pdfExport.absolutePath))
+        )
+        val memoryEntries = mutableListOf<com.papersnap.studio.core.BundleZipExporter.MemoryEntry>()
+
+        val combinedText = pages.mapIndexedNotNull { idx, p ->
+            p.text.trim().takeIf { it.isNotEmpty() }?.let { "--- Page ${idx + 1}: ${p.name} ---\n$it" }
+        }.joinToString("\n\n")
+        if (combinedText.isNotBlank()) {
+            memoryEntries.add(
+                com.papersnap.studio.core.BundleZipExporter.MemoryEntry(
+                    "${safeTitle}_ocr.txt",
+                    combinedText.toByteArray(Charsets.UTF_8)
+                )
+            )
+        }
+
+        val tmpImages = mutableListOf<File>()
+        try {
+            pages.forEachIndexed { idx, p ->
+                val bmp = loadEnhancedBitmap(p, maxSide = 1600, signatures = signatures) ?: return@forEachIndexed
+                val imgFile = File(exportsDir, "zip_tmp_${idx}_${UUID.randomUUID()}.jpg")
+                FileOutputStream(imgFile).use { bmp.compress(Bitmap.CompressFormat.JPEG, 86, it) }
+                bmp.recycle()
+                tmpImages.add(imgFile)
+                fileEntries.add(
+                    com.papersnap.studio.core.BundleZipExporter.FileEntry(
+                        "images/page_${(idx + 1).toString().padStart(2, '0')}.jpg",
+                        imgFile
+                    )
+                )
+            }
+            val zipBytes = com.papersnap.studio.core.BundleZipExporter.buildZip(fileEntries, memoryEntries)
+            exportBytesToCache("${safeTitle}_bundle.zip", zipBytes)
+        } finally {
+            tmpImages.forEach { runCatching { it.delete() } }
+        }
     }
 }

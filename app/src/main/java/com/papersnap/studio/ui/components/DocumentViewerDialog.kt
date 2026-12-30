@@ -2,12 +2,14 @@ package com.papersnap.studio.ui.components
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,9 +24,12 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,8 +43,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -49,11 +56,13 @@ import androidx.compose.ui.unit.sp
 import com.papersnap.studio.core.DocumentPage
 import com.papersnap.studio.core.SavedSignature
 import com.papersnap.studio.data.AnnotationRenderer
+import com.papersnap.studio.data.OcrLineBox
 import com.papersnap.studio.data.PageRepository
+import kotlin.math.min
 
 /**
  * Full-screen pinch-to-zoom document reader with double-tap zoom, pan,
- * prev/next navigation, and comfortable dark-slate night reading inversion.
+ * prev/next navigation, OCR search highlight overlay, and dark-slate night reading mode.
  */
 @Composable
 fun DocumentViewerDialog(
@@ -61,16 +70,26 @@ fun DocumentViewerDialog(
     initialIndex: Int,
     signatures: Map<String, SavedSignature>,
     repository: PageRepository,
+    ocrLineBoxesByPage: Map<Long, List<OcrLineBox>> = emptyMap(),
     onDismiss: () -> Unit
 ) {
     var index by remember { mutableIntStateOf(initialIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0))) }
     var nightMode by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
     var scale by remember(index) { mutableFloatStateOf(1f) }
     var offset by remember(index) { mutableStateOf(Offset.Zero) }
     var loadedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var loading by remember { mutableStateOf(true) }
 
     val page = pages.getOrNull(index)
+    val pageBoxes = page?.let { ocrLineBoxesByPage[it.id].orEmpty() }.orEmpty()
+    val matchedBoxes = remember(pageBoxes, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) emptyList()
+        else pageBoxes.filter { it.text.contains(q, ignoreCase = true) }
+    }
+
     LaunchedEffect(page?.id, page?.revision, nightMode) {
         if (page == null) return@LaunchedEffect
         loading = true
@@ -103,7 +122,7 @@ fun DocumentViewerDialog(
             IconButton(onClick = onDismiss) {
                 Icon(Icons.Rounded.Close, contentDescription = "Close reader", tint = Color.White)
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
                 Text(
                     page?.name ?: "Reader",
                     color = Color.White,
@@ -112,17 +131,65 @@ fun DocumentViewerDialog(
                     maxLines = 1
                 )
                 Text(
-                    "Page ${index + 1} / ${pages.size}${if (nightMode) " · Night Reading" else ""}",
+                    buildString {
+                        append("Page ${index + 1} / ${pages.size}")
+                        if (nightMode) append(" · Night")
+                        if (searchQuery.isNotBlank()) append(" · ${matchedBoxes.size} match(es)")
+                    },
                     color = Color(0xFFA8C8BC),
                     fontSize = 11.sp
                 )
             }
-            IconButton(onClick = { nightMode = !nightMode }) {
-                Icon(
-                    if (nightMode) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                    contentDescription = "Toggle night reading",
-                    tint = if (nightMode) Color(0xFFFCD34D) else Color.White
+            Row {
+                IconButton(onClick = { showSearch = !showSearch; if (!showSearch) searchQuery = "" }) {
+                    Icon(
+                        Icons.Rounded.Search,
+                        contentDescription = "Search OCR highlights",
+                        tint = if (showSearch) Color(0xFFFDE047) else Color.White
+                    )
+                }
+                IconButton(onClick = { nightMode = !nightMode }) {
+                    Icon(
+                        if (nightMode) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                        contentDescription = "Toggle night reading",
+                        tint = if (nightMode) Color(0xFFFCD34D) else Color.White
+                    )
+                }
+            }
+        }
+
+        if (showSearch) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    singleLine = true,
+                    placeholder = { Text("Highlight text on page…", fontSize = 12.5.sp, color = Color(0xFFA8C8BC)) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = Color.White)
+                            }
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color(0xFFFDE047),
+                        unfocusedBorderColor = Color(0xFF3E6359),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        cursorColor = Color(0xFFFDE047)
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
                 )
+                if (searchQuery.isNotBlank() && pageBoxes.isEmpty()) {
+                    Text(
+                        "Run OCR on this page first to enable live visual box highlights.",
+                        color = Color(0xFFFCD34D),
+                        fontSize = 10.5.sp,
+                        modifier = Modifier.padding(top = 3.dp, start = 4.dp)
+                    )
+                }
             }
         }
 
@@ -162,10 +229,7 @@ fun DocumentViewerDialog(
                 CircularProgressIndicator(color = Color(0xFF8BEBC6))
             } else {
                 loadedBitmap?.let { bmp ->
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = page?.name,
-                        contentScale = ContentScale.Fit,
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(8.dp)
@@ -174,8 +238,33 @@ fun DocumentViewerDialog(
                                 scaleY = scale
                                 translationX = offset.x
                                 translationY = offset.y
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = page?.name,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        if (matchedBoxes.isNotEmpty() && bmp.width > 0 && bmp.height > 0) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val fitScale = min(size.width / bmp.width.toFloat(), size.height / bmp.height.toFloat())
+                                val dw = bmp.width * fitScale
+                                val dh = bmp.height * fitScale
+                                val left = (size.width - dw) * 0.5f
+                                val top = (size.height - dh) * 0.5f
+                                matchedBoxes.forEach { box ->
+                                    val rx = left + box.left * dw
+                                    val ry = top + box.top * dh
+                                    val rw = (box.right - box.left) * dw
+                                    val rh = (box.bottom - box.top) * dh
+                                    drawRect(Color(0x66FDE047), Offset(rx, ry), Size(rw, rh))
+                                    drawRect(Color(0xFFF59E0B), Offset(rx, ry), Size(rw, rh), style = Stroke(width = 3f))
+                                }
                             }
-                    )
+                        }
+                    }
                 }
             }
         }

@@ -141,6 +141,7 @@ object PdfGenerator {
                 contentBuilder.append("${fmt(drawW)} 0 0 ${fmt(drawH)} ${fmt(drawX)} ${fmt(drawY)} cm\n")
                 contentBuilder.append("/$imName Do\n")
                 contentBuilder.append("Q\n")
+                appendVectorAnnotations(contentBuilder, drawX, drawY, drawW, drawH, item.vectorStamps, item.vectorStrokes)
 
                 if (item.text.isNotBlank()) sheetTexts.add(item.text)
             }
@@ -518,6 +519,7 @@ object PdfGenerator {
                 contentBuilder.append("${fmt(drawW)} 0 0 ${fmt(drawH)} ${fmt(drawX)} ${fmt(drawY)} cm\n")
                 contentBuilder.append("/$imName Do\n")
                 contentBuilder.append("Q\n")
+                appendVectorAnnotations(contentBuilder, drawX, drawY, drawW, drawH, item.vectorStamps, item.vectorStrokes)
                 if (item.text.isNotBlank()) sheetTexts.add(item.text)
             }
 
@@ -635,6 +637,85 @@ object PdfGenerator {
             "<${SecurityLock.bytesToHex(encrypted).uppercase()}>"
         } else {
             "(${escapePdfLiteral(asciiSafe)})"
+        }
+    }
+
+    /** True when all characters can be encoded cleanly using PDF Standard-14 Helvetica ASCII. */
+    fun isAsciiPrintable(text: String): Boolean =
+        text.isNotBlank() && text.all { it == '\n' || it == '\r' || it.code in 0x20..0x7E }
+
+    private fun appendVectorAnnotations(
+        out: StringBuilder,
+        drawX: Double,
+        drawY: Double,
+        drawW: Double,
+        drawH: Double,
+        stamps: List<PdfVectorStamp>,
+        strokes: List<PdfVectorStroke>
+    ) {
+        if (stamps.isEmpty() && strokes.isEmpty()) return
+        val minDim = min(drawW, drawH)
+
+        // Vector strokes (pen notes & drawn vector signatures)
+        if (strokes.isNotEmpty()) {
+            out.append("q 1 J 1 j\n")
+            for (st in strokes) {
+                if (st.points.size < 2) continue
+                val r = ((st.colorArgb ushr 16) and 0xFFL) / 255.0
+                val g = ((st.colorArgb ushr 8) and 0xFFL) / 255.0
+                val b = (st.colorArgb and 0xFFL) / 255.0
+                val sw = (st.strokeWidthNorm * minDim).coerceIn(0.6, 8.0)
+                out.append("${fmt(r)} ${fmt(g)} ${fmt(b)} RG ${fmt(sw)} w\n")
+                val p0 = st.points[0]
+                out.append("${fmt(drawX + p0.x * drawW)} ${fmt(drawY + (1.0 - p0.y) * drawH)} m\n")
+                for (i in 1 until st.points.size) {
+                    val pi = st.points[i]
+                    out.append("${fmt(drawX + pi.x * drawW)} ${fmt(drawY + (1.0 - pi.y) * drawH)} l\n")
+                }
+                out.append("S\n")
+            }
+            out.append("Q\n")
+        }
+
+        // Crisp vector text stamps & borders (ASCII Standard-14 Helvetica)
+        for (s in stamps) {
+            val label = s.text.trim()
+            if (!isAsciiPrintable(label)) continue
+            val l = min(s.left, s.right).toDouble()
+            val t = min(s.top, s.bottom).toDouble()
+            val rNorm = kotlin.math.max(s.left, s.right).toDouble()
+            val bNorm = kotlin.math.max(s.top, s.bottom).toDouble()
+            val bx = drawX + l * drawW
+            val bw = ((rNorm - l) * drawW).coerceAtLeast(minDim * 0.08)
+            val bh = ((bNorm - t) * drawH).coerceAtLeast(minDim * 0.04)
+            val by = drawY + (1.0 - bNorm) * drawH
+
+            val cr = ((s.colorArgb ushr 16) and 0xFFL) / 255.0
+            val cg = ((s.colorArgb ushr 8) and 0xFFL) / 255.0
+            val cb = (s.colorArgb and 0xFFL) / 255.0
+
+            out.append("q\n")
+            if (!s.transparentBg) {
+                val borderW = (minDim * 0.004).coerceIn(0.8, 2.8)
+                out.append("1 1 1 rg ${fmt(bx)} ${fmt(by)} ${fmt(bw)} ${fmt(bh)} re f\n")
+                out.append("${fmt(cr)} ${fmt(cg)} ${fmt(cb)} RG ${fmt(borderW)} w ${fmt(bx)} ${fmt(by)} ${fmt(bw)} ${fmt(bh)} re S\n")
+            }
+            val lines = label.lines().map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf(label) }
+            val maxLineLen = lines.maxOfOrNull { it.length }?.coerceAtLeast(1) ?: 1
+            val maxFontH = (bh * 0.72 / lines.size).coerceAtLeast(5.0)
+            val maxFontW = (bw * 0.88) / (maxLineLen * 0.56)
+            val fs = min(maxFontH, maxFontW).coerceIn(5.0, (minDim * 0.065).coerceAtLeast(8.0))
+            val lineStep = fs * 1.18
+            val totalTextH = lineStep * lines.size
+            val startY = by + (bh + totalTextH) * 0.5 - fs * 0.92
+            out.append("${fmt(cr)} ${fmt(cg)} ${fmt(cb)} rg\n")
+            lines.forEachIndexed { idx, line ->
+                val estW = line.length * fs * 0.52
+                val tx = (bx + (bw - estW) * 0.5).coerceAtLeast(bx + 2.0)
+                val ty = startY - idx * lineStep
+                out.append("BT /F1 ${fmt(fs)} Tf 1 0 0 1 ${fmt(tx)} ${fmt(ty)} Tm (${escapePdfLiteral(line)}) Tj ET\n")
+            }
+            out.append("Q\n")
         }
     }
 

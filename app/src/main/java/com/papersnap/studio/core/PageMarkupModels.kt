@@ -81,12 +81,24 @@ enum class ExportPreset(
     val targetMaxSizeKb: Int,
     val margin: PageMargin,
     val paperSize: PaperSize = PaperSize.A4,
-    val orientation: PageOrientation = PageOrientation.AUTO
+    val orientation: PageOrientation = PageOrientation.AUTO,
+    val addBookmarks: Boolean? = null,
+    val addPageNumbers: Boolean? = null,
+    val addTextLayer: Boolean? = null,
+    val bookletMode: Boolean = false,
+    val darkReadingMode: Boolean = false
 ) {
     BALANCED("Balanced", qualityPercent = 88, targetMaxSizeKb = 0, margin = PageMargin.NORMAL),
     GOVT_200KB("Govt 200KB", qualityPercent = 72, targetMaxSizeKb = 200, margin = PageMargin.NONE),
+    PORTAL_100KB("Exam 100KB", qualityPercent = 58, targetMaxSizeKb = 100, margin = PageMargin.NONE),
+    KYC_500KB("KYC 500KB", qualityPercent = 74, targetMaxSizeKb = 500, margin = PageMargin.NONE),
+    EMAIL_1MB("Email 1MB", qualityPercent = 80, targetMaxSizeKb = 1024, margin = PageMargin.NORMAL),
     WHATSAPP("WhatsApp", qualityPercent = 68, targetMaxSizeKb = 500, margin = PageMargin.NONE),
-    PRINT_HD("Print HD", qualityPercent = 96, targetMaxSizeKb = 0, margin = PageMargin.NORMAL)
+    STUDY_NOTES("Study Notes", qualityPercent = 84, targetMaxSizeKb = 0, margin = PageMargin.NORMAL, addBookmarks = true, addPageNumbers = true, addTextLayer = true),
+    ARCHIVE_HQ("Archive HQ", qualityPercent = 96, targetMaxSizeKb = 0, margin = PageMargin.NORMAL, addBookmarks = true, addPageNumbers = true, addTextLayer = true),
+    BOOKLET_PRINT("Booklet A4", qualityPercent = 88, targetMaxSizeKb = 0, margin = PageMargin.NORMAL, orientation = PageOrientation.LANDSCAPE, bookletMode = true),
+    NIGHT_READER("Night PDF", qualityPercent = 84, targetMaxSizeKb = 0, margin = PageMargin.NONE, darkReadingMode = true),
+    PRINT_HD("Print HD", qualityPercent = 96, targetMaxSizeKb = 0, margin = PageMargin.NORMAL, addPageNumbers = true)
 }
 
 enum class WatermarkPreset(val label: String, val text: String) {
@@ -145,7 +157,8 @@ data class PageAnnotation(
     val right: Float = 0f,
     val bottom: Float = 0f,
     val text: String = "",
-    val signatureId: String? = null
+    val signatureId: String? = null,
+    val transparentBg: Boolean = false
 )
 
 enum class SignatureKind(val wireValue: String) {
@@ -186,6 +199,7 @@ object MarkupCodec {
                     put("bottom", a.bottom.toDouble())
                     put("text", a.text)
                     put("signatureId", a.signatureId ?: JSONObject.NULL)
+                    put("transparentBg", a.transparentBg)
                     val ptsArr = JSONArray()
                     a.points.forEach { p ->
                         ptsArr.put(JSONArray().put(p.x.toDouble()).put(p.y.toDouble()))
@@ -221,7 +235,8 @@ object MarkupCodec {
                         right = o.optDouble("right", 0.0).toFloat(),
                         bottom = o.optDouble("bottom", 0.0).toFloat(),
                         text = o.optString("text", ""),
-                        signatureId = sigId
+                        signatureId = sigId,
+                        transparentBg = o.optBoolean("transparentBg", false)
                     )
                 )
             }
