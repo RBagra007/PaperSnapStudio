@@ -651,7 +651,7 @@ fun DocsScreen(
         }
 
         // Content
-        if (totalDocs == 0 && !inTrash) {
+        if (totalDocs == 0 && !inTrash && !inVault && state.vaultCount == 0) {
             DashedBox(modifier = Modifier.fillMaxWidth().height(275.dp)) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(24.dp).align(Alignment.Center),
@@ -685,6 +685,43 @@ fun DocsScreen(
                     }
                 }
             }
+        } else if (totalDocs == 0 && state.libraryFilter == LibraryFilter.All && state.vaultCount > 0) {
+            DashedBox(modifier = Modifier.fillMaxWidth().height(265.dp)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(24.dp).align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier.size(58.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFFF3E8FF)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Lock, contentDescription = null, tint = Color(0xFF6D28D9), modifier = Modifier.size(28.dp))
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text("All documents are in Secret Vault", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary, textAlign = TextAlign.Center)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "${state.vaultCount} locked ${if (state.vaultCount == 1) "document is" else "documents are"} safely stored in Secret Vault. Open Vault to view, edit, or unlock.",
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = PaperSnapColors.InkMuted,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Button(
+                        onClick = { onFilterChange(LibraryFilter.Vault) },
+                        shape = RoundedCornerShape(11.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6D28D9))
+                    ) {
+                        Icon(Icons.Rounded.LockOpen, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(7.dp))
+                        Text("Open Vault (${state.vaultCount})", fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                    TextButton(onClick = onScanNewDoc) {
+                        Text("Start new scan", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PaperSnapColors.BrandGreen)
+                    }
+                }
+            }
         } else if (docs.isEmpty()) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -697,17 +734,22 @@ fun DocsScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = if (inTrash) "Trash is empty" else "No matching documents",
+                        text = when {
+                            inTrash -> "Trash is empty"
+                            inVault && state.vaultCount == 0 -> "Secret Vault is empty"
+                            else -> "No matching documents"
+                        },
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = PaperSnapColors.InkPrimary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = if (inTrash) {
-                            "Deleted documents stay here safely until you empty Trash."
-                        } else {
-                            "Try another folder, clear search, or tap New scan."
+                        text = when {
+                            inTrash -> "Deleted documents stay here safely until you empty Trash."
+                            inVault && state.vaultCount == 0 -> "Lock sensitive documents from the Docs menu or multi-select bar to keep them here."
+                            inVault -> "Clear your search query to view all locked Vault documents."
+                            else -> "Try another folder, clear search, or tap New scan."
                         },
                         fontSize = 12.5.sp,
                         color = PaperSnapColors.InkMuted,

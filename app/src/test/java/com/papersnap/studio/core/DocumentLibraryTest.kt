@@ -129,4 +129,35 @@ class DocumentLibraryTest {
         assertEquals("Just now", DocumentLibraryCodec.formatTimestamp(now - 10_000L, now))
         assertEquals("5m ago", DocumentLibraryCodec.formatTimestamp(now - 300_000L, now))
     }
+
+    @Test
+    fun filterAndSort_whenAllDocumentsLockedInVault_returnsAllInVaultAndNoneInAll() {
+        val allLocked = sampleDocs().filterNot { it.isTrashed }.map { it.copy(isLocked = true) }
+
+        assertTrue(DocumentLibraryCodec.filterAndSort(allLocked, "", DocumentSortOrder.RECENT, LibraryFilter.All).isEmpty())
+        assertTrue(DocumentLibraryCodec.filterAndSort(allLocked, "", DocumentSortOrder.RECENT, LibraryFilter.Favorites).isEmpty())
+        assertTrue(DocumentLibraryCodec.filterAndSort(allLocked, "", DocumentSortOrder.RECENT, LibraryFilter.Folder("bills")).isEmpty())
+        assertTrue(DocumentLibraryCodec.filterAndSort(allLocked, "", DocumentSortOrder.RECENT, LibraryFilter.Trash).isEmpty())
+
+        val vaultDocs = DocumentLibraryCodec.filterAndSort(allLocked, "", DocumentSortOrder.RECENT, LibraryFilter.Vault)
+        assertEquals(listOf("doc-1", "doc-3"), vaultDocs.map { it.id })
+
+        val vaultSearch = DocumentLibraryCodec.filterAndSort(allLocked, "carnot", DocumentSortOrder.RECENT, LibraryFilter.Vault)
+        assertEquals(listOf("doc-3"), vaultSearch.map { it.id })
+    }
+
+    @Test
+    fun encodeDecode_whenAllDocumentsLockedInVault_preservesVaultDocsAndClearsActiveId() {
+        val allLocked = sampleDocs().filterNot { it.isTrashed }.map { it.copy(isLocked = true) }
+        val json = DocumentLibraryCodec.encodeLibrary(DocumentLibrarySnapshot(allLocked, activeDocumentId = "doc-1"))
+        val decoded = DocumentLibraryCodec.decodeLibrary(json, pageFileExists = { true }, pdfFileExists = { false })
+
+        assertNull(decoded.activeDocumentId)
+        assertEquals(2, decoded.documents.size)
+        assertTrue(decoded.documents.all { it.isLocked && !it.isTrashed })
+        assertEquals(
+            listOf("doc-1", "doc-3"),
+            DocumentLibraryCodec.filterAndSort(decoded.documents, "", DocumentSortOrder.RECENT, LibraryFilter.Vault).map { it.id }
+        )
+    }
 }

@@ -3245,24 +3245,31 @@ class PaperSnapViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun bulkToggleVaultLock(docIds: Set<String>, lock: Boolean) {
         if (docIds.isEmpty()) return
-        _uiState.update { state ->
+        _uiState.update { rawState ->
+            val state = rawState.withActiveSynced(touchTimestamp = false)
             val updated = state.documents.map { if (it.id in docIds) it.copy(isLocked = lock) else it }
             val activeLockedOut = lock && state.activeDocumentId != null && state.activeDocumentId in docIds
-            val nextActive = if (activeLockedOut) {
-                updated.firstOrNull { !it.isTrashed && !it.isLocked }?.id
+            val shouldPromoteUnlocked = !lock && state.activeDocumentId == null
+            val shouldSwapActive = activeLockedOut || shouldPromoteUnlocked
+            val nextDoc = if (shouldSwapActive) {
+                updated.firstOrNull { !it.isTrashed && !it.isLocked }
             } else {
-                state.activeDocumentId
+                null
             }
-            val nextDoc = updated.firstOrNull { it.id == nextActive }
-            if (activeLockedOut) nextPageId = nextDoc?.nextPageId ?: 1L
+            if (shouldSwapActive) nextPageId = nextDoc?.nextPageId ?: 1L
             state.copy(
                 documents = updated,
-                activeDocumentId = nextActive,
-                pages = nextDoc?.pages.orEmpty(),
-                selectedPageId = nextDoc?.selectedPageId,
-                excludedExportPageIds = if (activeLockedOut) emptySet() else state.excludedExportPageIds,
-                pdfSettings = if (activeLockedOut) (nextDoc?.pdfSettings ?: PdfExportSettings()) else state.pdfSettings,
-                lastExport = if (activeLockedOut) nextDoc?.toExportResultOrNull() else state.lastExport,
+                activeDocumentId = if (shouldSwapActive) nextDoc?.id else state.activeDocumentId,
+                pages = if (shouldSwapActive) nextDoc?.pages.orEmpty() else state.pages,
+                selectedPageId = if (shouldSwapActive) nextDoc?.selectedPageId else state.selectedPageId,
+                excludedExportPageIds = if (shouldSwapActive) emptySet() else state.excludedExportPageIds,
+                pdfSettings = if (shouldSwapActive) (nextDoc?.pdfSettings ?: PdfExportSettings()) else state.pdfSettings,
+                lastExport = if (shouldSwapActive) nextDoc?.toExportResultOrNull() else state.lastExport,
+                activeTab = if (activeLockedOut && nextDoc == null && state.activeTab != StudioTab.DOCS) {
+                    StudioTab.DOCS
+                } else {
+                    state.activeTab
+                },
                 toastMessage = if (docIds.size == 1) {
                     if (lock) "Moved to Secret Vault" else "Removed from Vault"
                 } else {
