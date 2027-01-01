@@ -118,6 +118,7 @@ fun SignatureStampManagerDialog(
     var showDrawDialog by remember { mutableStateOf(false) }
     var editTarget by remember { mutableStateOf<SavedSignature?>(null) }
     var confirmDeleteId by remember { mutableStateOf<String?>(null) }
+    var pendingCropItem by remember { mutableStateOf<PendingSignatureCrop?>(null) }
 
     val signatureItems = remember(savedSignatures) { savedSignatures.filter { it.kind == SignatureKind.SIGNATURE } }
     val stampItems = remember(savedSignatures) { savedSignatures.filter { it.kind == SignatureKind.STAMP } }
@@ -125,6 +126,7 @@ fun SignatureStampManagerDialog(
 
     BackHandler {
         when {
+            pendingCropItem != null -> pendingCropItem = null
             pendingUploadedSignatureBitmap != null -> onClearPendingSignatureBitmap()
             editTarget != null -> editTarget = null
             showDrawDialog -> showDrawDialog = false
@@ -356,14 +358,34 @@ fun SignatureStampManagerDialog(
             UploadedSignatureCleanupOverlay(
                 sourceBitmap = srcBmp,
                 kind = pendingUploadSignatureKind,
-                saveButtonLabel = "Save",
+                saveButtonLabel = "Next: Crop",
                 onProcess = onProcessSignatureImage,
                 onSave = { cleaned, sigName, sigDetails ->
-                    onSaveUploadedSignature(cleaned, sigName, sigDetails, pendingUploadSignatureKind) {
-                        activeTab = pendingUploadSignatureKind
-                    }
+                    pendingCropItem = PendingSignatureCrop(
+                        bitmap = cleaned,
+                        name = sigName,
+                        details = sigDetails,
+                        kind = pendingUploadSignatureKind,
+                        autoCropInitially = false
+                    )
+                    onClearPendingSignatureBitmap()
                 },
                 onDismiss = onClearPendingSignatureBitmap
+            )
+        }
+
+        pendingCropItem?.let { item ->
+            SignatureImageCropModal(
+                sourceBitmap = item.bitmap,
+                title = if (item.kind == SignatureKind.STAMP) "Crop Stamp / Logo" else "Crop Signature",
+                autoCropInitially = item.autoCropInitially,
+                onConfirm = { cropped ->
+                    pendingCropItem = null
+                    onSaveUploadedSignature(cropped, item.name, item.details, item.kind) {
+                        activeTab = item.kind
+                    }
+                },
+                onCancel = { pendingCropItem = null }
             )
         }
     }
@@ -371,15 +393,21 @@ fun SignatureStampManagerDialog(
     if (showDrawDialog) {
         SignatureDrawDialog(
             defaultColor = 0xFF0F2C59L,
-            saveButtonLabel = "Save",
+            saveButtonLabel = "Next: Crop",
             onUploadPhoto = {
                 showDrawDialog = false
                 onPickSignatureImage(SignatureKind.SIGNATURE)
             },
             onSave = { sig ->
-                onSaveDrawnSignature(sig)
-                activeTab = SignatureKind.SIGNATURE
+                val rendered = renderDrawnSignatureToTransparentBitmap(sig)
                 showDrawDialog = false
+                pendingCropItem = PendingSignatureCrop(
+                    bitmap = rendered,
+                    name = sig.name,
+                    details = sig.details,
+                    kind = SignatureKind.SIGNATURE,
+                    autoCropInitially = true
+                )
             },
             onDismiss = { showDrawDialog = false }
         )
@@ -396,6 +424,14 @@ fun SignatureStampManagerDialog(
         )
     }
 }
+
+private data class PendingSignatureCrop(
+    val bitmap: Bitmap,
+    val name: String,
+    val details: String,
+    val kind: SignatureKind,
+    val autoCropInitially: Boolean
+)
 
 @Composable
 private fun ManagerTabPill(

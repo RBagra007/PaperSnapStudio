@@ -116,17 +116,12 @@ jobs:
 
           ## Highlights in ${TAG}
 
-          - **Bug Fix — Secret Vault Display (when all docs are moved to Vault):**
-            - Fixed an issue where opening **Secret Vault** showed *"No scanned documents yet"* whenever all non-trashed documents were moved into Vault.
-            - Added a dedicated **All documents are in Secret Vault** card on the **All** tab with a quick **Open Vault** button so locked documents are always easy to reach.
-            - Improved empty-Vault and Vault search messages and hardened \`bulkToggleVaultLock\` to preserve in-memory edits before locking, avoid overwriting active pages when toggling another document, and safely return to **Docs** when locking the last active document.
-            - Added regression tests covering Vault-only libraries (filter/search and encode/decode round-trip).
-          - **Includes all 30 upgrades from \`v1.5.0\`:**
-            - **Edit Studio:** Default reset, horizontal swipe nav, Mini Thumbnail Jump Strip, Auto White-Balance, Auto Deskew (±12°), and local 3-snapshot Version History.
-            - **Markup, Sign & Stamp:** Move/resize/remove-BG/delete tool with 40-step Undo/Redo, custom RGB color picker, Circle/Square/Double-Border Stamp Builder, and 1-tap Form Fill Packs.
-            - **OCR & Reader:** \`Handwriting+\` offline preprocessing & dual-pass OCR, persistent OCR search highlight overlay, and side-by-side visual page Compare/Diff.
-            - **Export & Transfer:** 11 Quick Presets, live watermark preview, live PDF size estimator, vector PDF stamps & drawn signatures, Wi-Fi LAN Transfer, ZIP bundle export, auto-split, and per-file page range merge.
-            - **Security & System:** App Lock auto-timeout, \`FLAG_SECURE\` screenshot block, expiry snooze & yearly repeat, QR CSV/XLSX inventory export, folder naming rules, live camera crop sensitivity sync, and Quick Scan tile.
+          - **Global Camera Option (\`ImageSourcePickerModal\`):**
+            - Every image/photo import and upload option across the app (Docs, Pages, Signatures, Stamps/Logos, and Page Markup) now opens a single reusable **Camera vs Gallery / Files** modal.
+            - Captured camera photos feed directly into the existing scan/edge-crop or signature/stamp background-cleanup -> crop -> transparent PNG save pipeline, with graceful \`CAMERA\` permission handling.
+          - **Signatures & Stamps Transparent PNG Cropper (\`SignatureImageCropModal\`):**
+            - Added free-form corner-drag + pan cropping with **Auto-crop**, **Reset**, **Confirm**, and **Cancel** across all 3 flows: **Stamps / Logos** upload, **Signatures** upload, and **Draw sign** (auto-cropped on entry, saved as transparent \`ARGB_8888\` PNG).
+          - **Includes prior \`v1.5.1\` Secret Vault fix & all 30 \`v1.5.0\` upgrades.**
           - **Persistent Release Signing:** Signed with the persistent PaperSnap Studio release keystore (\`CN=PaperSnap Studio, O=Raman Mehta\`, **v2 + v3** schemes), verified via \`apksigner\` and \`zipalign -c -P 16 4\` in CI so \`${TAG}\` installs cleanly in-place over prior signed releases.
           - **Build Verification:** \`testFullDebugUnitTest\` + \`testLiteDebugUnitTest\` (**117 / 117** tests across **15 suites** each) + \`assembleLiteRelease\` + \`assembleFullRelease\`.
 

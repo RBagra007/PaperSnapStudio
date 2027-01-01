@@ -124,7 +124,9 @@ import com.papersnap.studio.ui.components.ExpiryChecklistDialog
 import com.papersnap.studio.ui.components.ExportActionSheetOverlay
 import com.papersnap.studio.ui.components.ExportSheetMode
 import com.papersnap.studio.ui.components.FolderColorPalette
+import androidx.core.content.FileProvider
 import com.papersnap.studio.ui.components.IdCardPreviewDialog
+import com.papersnap.studio.ui.components.ImageSourcePickerModal
 import com.papersnap.studio.ui.components.InAppCameraDialog
 import com.papersnap.studio.ui.components.LanTransferDialog
 import com.papersnap.studio.ui.components.LocalSavedSignatures
@@ -167,6 +169,9 @@ class MainActivity : ComponentActivity() {
     private var cameraVolumeShutterTick by mutableIntStateOf(0)
     private var pendingCameraNewDoc = false
     private var pendingCameraMode = CameraScanMode.DOCUMENT
+    private var pendingCameraAction = PendingCameraAction.SCANNER
+    private var imageSourcePickerTarget by mutableStateOf<ImageSourceTarget?>(null)
+    private var pendingSignatureCameraUri: Uri? = null
     private var pendingPhotoPickerNewDoc = false
     private var pendingSignatureUploadKind = SignatureKind.SIGNATURE
     private var pendingBackupPassword: String? = null
@@ -188,11 +193,25 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            viewModel.openInAppCamera(createNewDocument = pendingCameraNewDoc, scanMode = pendingCameraMode)
+            if (pendingCameraAction == PendingCameraAction.SIGNATURE_IMAGE) {
+                launchSignatureCameraInternal(pendingSignatureUploadKind)
+            } else {
+                viewModel.openInAppCamera(createNewDocument = pendingCameraNewDoc, scanMode = pendingCameraMode)
+            }
         } else if (!shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) {
             showCameraPermissionDialog = true
         } else {
-            viewModel.showToast("Camera permission is needed to scan inside PaperSnap")
+            viewModel.showToast("Camera permission is needed to capture photos inside PaperSnap")
+        }
+    }
+
+    private val takeSignaturePictureLauncher = registerForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingSignatureCameraUri
+        pendingSignatureCameraUri = null
+        if (success && uri != null) {
+            viewModel.loadPendingSignatureFromUri(uri, pendingSignatureUploadKind)
         }
     }
 
@@ -429,6 +448,7 @@ class MainActivity : ComponentActivity() {
                         onLaunchIdCardCamera = { launchCamera(createNewDocument = true, scanMode = CameraScanMode.ID_CARD) },
                         onLaunchQrCamera = { launchCamera(createNewDocument = true, scanMode = CameraScanMode.QR_SCAN) },
                         onPickPhotos = { createNew -> launchPhotoPicker(createNew) },
+                        onPickPhotosDirect = ::launchPhotosGalleryDirect,
                         onPickSignatureImage = ::launchSignatureImagePicker,
                         onPickDefaultSaveFolder = { pickDefaultSaveFolderLauncher.launch(null) },
                         onPinDocToHome = ::pinDocumentToHomeScreen,
@@ -466,6 +486,35 @@ class MainActivity : ComponentActivity() {
                         onSaveSingleFile = ::saveSingleFileWithDefaultFolder,
                         onSaveMultipleFiles = ::saveMultipleFilesWithDefaultFolder
                     )
+
+                    imageSourcePickerTarget?.let { target ->
+                        val (modalTitle, modalSubtitle) = when (target) {
+                            is ImageSourceTarget.Photos ->
+                                "Add photo" to "Capture a page with Camera or pick from Gallery"
+                            is ImageSourceTarget.SignatureImage ->
+                                (if (target.kind == SignatureKind.STAMP) "Add stamp / logo" else "Add signature") to
+                                    "Capture with Camera or choose an image (bg removed & crop before saving)"
+                        }
+                        ImageSourcePickerModal(
+                            title = modalTitle,
+                            subtitle = modalSubtitle,
+                            onPickCamera = {
+                                imageSourcePickerTarget = null
+                                when (target) {
+                                    is ImageSourceTarget.Photos -> launchCamera(target.createNewDoc, CameraScanMode.DOCUMENT)
+                                    is ImageSourceTarget.SignatureImage -> launchSignatureCamera(target.kind)
+                                }
+                            },
+                            onPickGallery = {
+                                imageSourcePickerTarget = null
+                                when (target) {
+                                    is ImageSourceTarget.Photos -> launchPhotosGalleryDirect(target.createNewDoc)
+                                    is ImageSourceTarget.SignatureImage -> launchSignatureGalleryDirect(target.kind)
+                                }
+                            },
+                            onDismiss = { imageSourcePickerTarget = null }
+                        )
+                    }
                 }
             }
         }
@@ -610,6 +659,7 @@ class MainActivity : ComponentActivity() {
     }.getOrNull()
 
     private fun launchCamera(createNewDocument: Boolean, scanMode: CameraScanMode = CameraScanMode.DOCUMENT) {
+        pendingCameraAction = PendingCameraAction.SCANNER
         pendingCameraNewDoc = createNewDocument
         pendingCameraMode = scanMode
         val granted = ContextCompat.checkSelfPermission(
@@ -632,6 +682,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun launchPhotoPicker(createNewDocument: Boolean) {
+        imageSourcePickerTarget = ImageSourceTarget.Photos(createNewDocument)
+    }
+
+    private fun launchPhotosGalleryDirect(createNewDocument: Boolean) {
         pendingPhotoPickerNewDoc = createNewDocument
         runCatching {
             pickPhotosLauncher.launch(
@@ -643,6 +697,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun launchSignatureImagePicker(kind: SignatureKind) {
+        imageSourcePickerTarget = ImageSourceTarget.SignatureImage(kind)
+    }
+
+    private fun launchSignatureGalleryDirect(kind: SignatureKind) {
         pendingSignatureUploadKind = kind
         runCatching {
             pickSignatureImageLauncher.launch(
@@ -650,6 +708,34 @@ class MainActivity : ComponentActivity() {
             )
         }.onFailure {
             Toast.makeText(this, "Photo picker unavailable", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun launchSignatureCamera(kind: SignatureKind) {
+        pendingCameraAction = PendingCameraAction.SIGNATURE_IMAGE
+        pendingSignatureUploadKind = kind
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            launchSignatureCameraInternal(kind)
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    private fun launchSignatureCameraInternal(kind: SignatureKind) {
+        pendingSignatureUploadKind = kind
+        runCatching {
+            val dir = File(cacheDir, "camera").apply { mkdirs() }
+            val file = File(dir, "capture_sig_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
+            pendingSignatureCameraUri = uri
+            takeSignaturePictureLauncher.launch(uri)
+        }.onFailure {
+            pendingSignatureCameraUri = null
+            Toast.makeText(this, "Camera unavailable", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -860,6 +946,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private enum class PendingCameraAction { SCANNER, SIGNATURE_IMAGE }
+
+private sealed class ImageSourceTarget {
+    data class Photos(val createNewDoc: Boolean) : ImageSourceTarget()
+    data class SignatureImage(val kind: SignatureKind) : ImageSourceTarget()
+}
+
 @Composable
 private fun PaperSnapApp(
     lifecycleOwner: LifecycleOwner,
@@ -872,6 +965,7 @@ private fun PaperSnapApp(
     onLaunchIdCardCamera: () -> Unit,
     onLaunchQrCamera: () -> Unit,
     onPickPhotos: (createNewDoc: Boolean) -> Unit,
+    onPickPhotosDirect: (createNewDoc: Boolean) -> Unit = onPickPhotos,
     onPickSignatureImage: (SignatureKind) -> Unit,
     onPickDefaultSaveFolder: () -> Unit,
     onPinDocToHome: (SavedDocument) -> Unit,
@@ -1713,7 +1807,7 @@ private fun PaperSnapApp(
                     title = { Text("Camera permission required", fontWeight = FontWeight.Bold, color = PaperSnapColors.InkPrimary) },
                     text = { Text("Allow camera access in Settings to scan directly inside PaperSnap Studio.", color = PaperSnapColors.InkMuted) },
                     confirmButton = { TextButton(onClick = onOpenAppSettings) { Text("Open Settings", color = PaperSnapColors.BrandGreen, fontWeight = FontWeight.Bold) } },
-                    dismissButton = { TextButton(onClick = { onDismissCameraPermissionDialog(); onPickPhotos(state.activeTab == StudioTab.DOCS) }) { Text("Choose photos", color = PaperSnapColors.InkPrimary) } }
+                    dismissButton = { TextButton(onClick = { onDismissCameraPermissionDialog(); onPickPhotosDirect(state.activeTab == StudioTab.DOCS) }) { Text("Choose photos", color = PaperSnapColors.InkPrimary) } }
                 )
             }
 
@@ -1793,7 +1887,7 @@ private fun PaperSnapApp(
                 onSaveQrToTextFile = viewModel::saveQrToTextFile,
                 savedQrLogText = state.qrLogText,
                 onIdCardComplete = viewModel::onIdCardCaptured,
-                onOpenGallery = { onPickPhotos(state.cameraCreatesNewDoc) },
+                onOpenGallery = { onPickPhotosDirect(state.cameraCreatesNewDoc) },
                 onError = { msg -> viewModel.showToast(msg) },
                 onDismiss = viewModel::dismissInAppCamera
             )
